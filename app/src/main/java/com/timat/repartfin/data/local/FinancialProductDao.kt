@@ -1,0 +1,52 @@
+package com.timat.repartfin.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface FinancialProductDao {
+    @Query("SELECT * FROM financial_products ORDER BY isActive DESC, name COLLATE NOCASE ASC")
+    fun observeAll(): Flow<List<FinancialProductEntity>>
+
+    @Query("SELECT * FROM financial_products WHERE isActive = 1 ORDER BY name COLLATE NOCASE ASC")
+    fun observeActive(): Flow<List<FinancialProductEntity>>
+
+    @Query("SELECT * FROM financial_products WHERE isActive = 1 ORDER BY name COLLATE NOCASE ASC")
+    suspend fun getActive(): List<FinancialProductEntity>
+
+    @Query("SELECT * FROM financial_products WHERE id = :id")
+    suspend fun getById(id: Long): FinancialProductEntity?
+
+    @Query("SELECT * FROM financial_products WHERE isin = :isin LIMIT 1")
+    suspend fun getByIsin(isin: String): FinancialProductEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(product: FinancialProductEntity): Long
+
+    @Query("UPDATE financial_products SET isActive = 0 WHERE id = :id")
+    suspend fun deactivate(id: Long)
+
+    @Query("DELETE FROM financial_products WHERE id = :id")
+    suspend fun delete(id: Long)
+
+    @Query(
+        """
+        UPDATE financial_products
+        SET yahooSymbol = :symbol,
+            lastPriceCents = :priceCents,
+            lastPriceCurrency = :currency,
+            lastPriceFetchedAtMillis = :fetchedAtMillis
+        WHERE id = :id
+        """,
+    )
+    suspend fun updatePrice(
+        id: Long,
+        symbol: String?,
+        priceCents: Long?,
+        currency: String?,
+        fetchedAtMillis: Long?,
+    )
+}

@@ -8,5 +8,6 @@ data class MonthlyPlanEntity(
     @PrimaryKey
     val month: String,
     val dcaAmountCents: Long,
+    val cashRemainingCents: Long = 0L,
     val isValidated: Boolean,
 )

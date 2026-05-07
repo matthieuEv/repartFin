@@ -11,11 +11,20 @@ interface FinancialProductDao {
     @Query("SELECT * FROM financial_products ORDER BY isActive DESC, name COLLATE NOCASE ASC")
     fun observeAll(): Flow<List<FinancialProductEntity>>
 
+    @Query("SELECT * FROM financial_products ORDER BY isActive DESC, name COLLATE NOCASE ASC")
+    suspend fun getAll(): List<FinancialProductEntity>
+
     @Query("SELECT * FROM financial_products WHERE isActive = 1 ORDER BY name COLLATE NOCASE ASC")
     fun observeActive(): Flow<List<FinancialProductEntity>>
 
     @Query("SELECT * FROM financial_products WHERE isActive = 1 ORDER BY name COLLATE NOCASE ASC")
     suspend fun getActive(): List<FinancialProductEntity>
+
+    @Query("SELECT * FROM financial_products WHERE isActive = 1 AND (lastPriceCents IS NULL OR lastPriceCurrency != 'EUR') ORDER BY name COLLATE NOCASE ASC")
+    suspend fun getActiveWithoutEuroPrice(): List<FinancialProductEntity>
+
+    @Query("SELECT COUNT(*) FROM financial_products")
+    suspend fun countAll(): Int
 
     @Query("SELECT * FROM financial_products WHERE id = :id")
     suspend fun getById(id: Long): FinancialProductEntity?

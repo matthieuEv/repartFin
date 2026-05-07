@@ -11,6 +11,9 @@ interface MonthlyPurchaseDao {
     @Query("SELECT * FROM monthly_purchases WHERE month < :month")
     suspend fun getBeforeMonth(month: String): List<MonthlyPurchaseEntity>
 
+    @Query("SELECT * FROM monthly_purchases ORDER BY month ASC, productId ASC")
+    suspend fun getAll(): List<MonthlyPurchaseEntity>
+
     @Query("SELECT * FROM monthly_purchases WHERE month = :month")
     suspend fun getForMonth(month: String): List<MonthlyPurchaseEntity>
 

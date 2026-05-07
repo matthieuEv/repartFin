@@ -3,14 +3,12 @@ package com.timat.repartfin.ui.main
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
@@ -22,22 +20,26 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.timat.repartfin.domain.MoneyFormatter
-import com.timat.repartfin.domain.PriceState
+import kotlinx.coroutines.launch
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -55,10 +57,9 @@ fun MainScreen(
         onPreviousMonth = viewModel::previousMonth,
         onNextMonth = viewModel::nextMonth,
         onDcaChange = viewModel::setDcaText,
-        onQuantityChange = viewModel::updateQuantity,
-        onClearManualQuantities = viewModel::clearManualQuantities,
         onRefreshPrices = viewModel::refreshPrices,
         onValidate = viewModel::validateMonth,
+        onSnackbarShown = viewModel::snackbarShown,
     )
 }
 
@@ -70,12 +71,24 @@ private fun MainScreenContent(
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onDcaChange: (String) -> Unit,
-    onQuantityChange: (Long, String) -> Unit,
-    onClearManualQuantities: () -> Unit,
     onRefreshPrices: () -> Unit,
     onValidate: () -> Unit,
+    onSnackbarShown: () -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(state.snackbarMessage) {
+        val message = state.snackbarMessage
+        if (message != null) {
+            snackbarHostState.showSnackbar(message)
+            onSnackbarShown()
+        }
+    }
+
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text("Répartition financière") },
@@ -90,7 +103,9 @@ private fun MainScreenContent(
             )
         },
     ) { padding ->
+
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
@@ -120,16 +135,15 @@ private fun MainScreenContent(
                 }
             }
             items(state.rows, key = { it.productId }) { row ->
-                ProductAllocationCard(
-                    row = row,
-                    onQuantityChange = { onQuantityChange(row.productId, it) },
-                )
+                ProductAllocationCard(row = row)
             }
             item {
                 SummaryActions(
                     state = state,
-                    onClearManualQuantities = onClearManualQuantities,
-                    onValidate = onValidate,
+                    onValidate = {
+                        onValidate()
+                        coroutineScope.launch { listState.animateScrollToItem(0) }
+                    },
                 )
             }
         }
@@ -173,22 +187,28 @@ private fun MonthAndBudgetCard(
                 label = { Text("DCA mensuel") },
                 suffix = { Text("€") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth(),
+            )
+            Text(
+                text = "Cash restant : ${MoneyFormatter.formatCents(state.previousCashCents)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "Budget disponible : ${MoneyFormatter.formatCents(state.availableBudgetCents)}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 }
 
 @Composable
-private fun ProductAllocationCard(
-    row: MainProductRow,
-    onQuantityChange: (String) -> Unit,
-) {
+private fun ProductAllocationCard(row: MainProductRow) {
     Card {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -198,34 +218,40 @@ private fun ProductAllocationCard(
                     Text(row.name, style = MaterialTheme.typography.titleMedium)
                     Text("${row.accountType} · ${row.isin}", style = MaterialTheme.typography.bodySmall)
                 }
-                Text(priceLabel(row), style = MaterialTheme.typography.bodySmall)
+                Text(priceText(row), style = MaterialTheme.typography.bodySmall)
             }
+
+            HorizontalDivider()
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedTextField(
-                    value = row.quantityText,
-                    onValueChange = onQuantityChange,
-                    label = { Text("Parts") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.weight(1f),
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.Center,
-                ) {
-                    Text("Montant", style = MaterialTheme.typography.labelMedium)
-                    Text(MoneyFormatter.formatCents(row.proposedAmountCents))
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Montant à investir", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = MoneyFormatter.formatCents(row.proposedAmountCents),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (row.proposedAmountCents > 0L) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text("${row.proposedQuantity} part(s)", style = MaterialTheme.typography.bodyMedium)
+                    Text("Objectif ${MoneyFormatter.formatBps(row.targetAllocationBps)}", style = MaterialTheme.typography.bodySmall)
                 }
             }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Réel ${MoneyFormatter.formatBps(row.estimatedAllocationBps)}")
-                Text("Cible ${MoneyFormatter.formatBps(row.targetAllocationBps)}")
+                Text("Après achat ${MoneyFormatter.formatBps(row.estimatedAllocationBps)}")
                 Text("Écart ${MoneyFormatter.formatBps(row.driftBps)}")
             }
         }
@@ -235,7 +261,6 @@ private fun ProductAllocationCard(
 @Composable
 private fun SummaryActions(
     state: MainUiState,
-    onClearManualQuantities: () -> Unit,
     onValidate: () -> Unit,
 ) {
     Column(
@@ -243,31 +268,18 @@ private fun SummaryActions(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Text("Investi : ${MoneyFormatter.formatCents(state.totalInvestedCents)}")
-        Text("Cash restant : ${MoneyFormatter.formatCents(state.cashRemainingCents)}")
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(
-                onClick = onClearManualQuantities,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("Réinitialiser")
-            }
-            Button(
-                onClick = onValidate,
-                enabled = state.rows.isNotEmpty() && state.calculationError == null,
-                modifier = Modifier.weight(1f),
-            ) {
-                Text("Valider")
-            }
+        Text("Cash reporté au mois suivant : ${MoneyFormatter.formatCents(state.cashRemainingCents)}")
+        Button(
+            onClick = onValidate,
+            enabled = state.rows.isNotEmpty() && state.calculationError == null,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text("Valider le mois")
         }
     }
 }
 
-private fun priceLabel(row: MainProductRow): String {
-    val price = row.priceCents?.let(MoneyFormatter::formatCents) ?: "Prix indisponible"
-    val state = when (row.priceState) {
-        PriceState.Fresh -> "fresh"
-        PriceState.Cached -> "cached"
-        PriceState.Unavailable -> "unavailable"
-    }
-    return "$price · $state"
+
+private fun priceText(row: MainProductRow): String {
+    return row.priceCents?.let { MoneyFormatter.formatPrice(it, row.priceCurrency) } ?: "Prix indisponible"
 }

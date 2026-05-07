@@ -111,6 +111,22 @@ class SettingsViewModel(
         }
     }
 
+    fun exportCsv() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(error = null) }
+            val csv = repository.exportCsv()
+            _uiState.update { it.copy(csvExportContent = csv) }
+        }
+    }
+
+    fun exportShared() {
+        _uiState.update { it.copy(csvExportContent = null) }
+    }
+
+    fun exportFailed(message: String) {
+        _uiState.update { it.copy(csvExportContent = null, error = message) }
+    }
+
     private fun updateForm(block: ProductFormState.() -> ProductFormState) {
         _uiState.update { it.copy(form = it.form.block(), error = null) }
     }

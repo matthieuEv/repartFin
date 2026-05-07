@@ -3,6 +3,10 @@ package com.timat.repartfin
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import com.timat.repartfin.ui.AppNavigation
 import com.timat.repartfin.ui.auth.AndroidBiometricSecurity
@@ -18,11 +22,16 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
         setContent {
             ReportFinTheme {
-                AuthGate(
-                    activity = this,
-                    biometricSecurity = biometricSecurity,
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
                 ) {
-                    AppNavigation(container)
+                    AuthGate(
+                        activity = this,
+                        biometricSecurity = biometricSecurity,
+                    ) {
+                        AppNavigation(container)
+                    }
                 }
             }
         }

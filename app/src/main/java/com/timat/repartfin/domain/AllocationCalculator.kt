@@ -1,5 +1,6 @@
 package com.timat.repartfin.domain
 
+import com.timat.repartfin.BuildConfig
 import kotlin.math.roundToInt
 
 class AllocationCalculator {
@@ -9,6 +10,7 @@ class AllocationCalculator {
         monthlyDcaCents: Long,
         quantityOverrides: Map<Long, Long> = emptyMap(),
     ): AllocationCalculationResult {
+        debug("start dca=$monthlyDcaCents products=${products.joinToString { it.debugSummary() }} validated=${validatedPurchases.joinToString()}")
         if (products.isEmpty()) {
             return AllocationCalculationResult.Error(
                 AllocationError.NoActiveProduct,
@@ -60,44 +62,65 @@ class AllocationCalculator {
         }
 
         val lockedProductIds = quantityOverrides.keys
+        val targetTotalValue = totalPortfolioValue(products, previousQuantities, proposedQuantities) + cashRemaining
         while (true) {
-            val currentObjective = objective(products, previousQuantities, proposedQuantities)
-            val totalBeforeCandidate = totalPortfolioValue(products, previousQuantities, proposedQuantities)
+            val currentObjective = targetValueObjective(
+                products,
+                previousQuantities,
+                proposedQuantities,
+                targetTotalValue,
+            )
             val candidates = products
                 .asSequence()
                 .filter { it.id !in lockedProductIds }
                 .filter { it.priceCents <= cashRemaining }
                 .map { product ->
                     proposedQuantities[product.id] = proposedQuantities.getValue(product.id) + 1L
-                    val candidateObjective = objective(products, previousQuantities, proposedQuantities)
+                    val candidateObjective = targetValueObjective(
+                        products,
+                        previousQuantities,
+                        proposedQuantities,
+                        targetTotalValue,
+                    )
                     proposedQuantities[product.id] = proposedQuantities.getValue(product.id) - 1L
                     AllocationCandidate(
                         product = product,
                         objective = candidateObjective,
-                        deficitBps = targetDeficitBps(
+                        deficitCents = targetDeficitCents(
                             product,
-                            products,
                             previousQuantities,
                             proposedQuantities,
+                            targetTotalValue,
                         ),
                     )
                 }
                 .sortedWith(
                     compareBy<AllocationCandidate> { it.objective }
-                        .thenByDescending { it.deficitBps }
+                        .thenByDescending { it.deficitCents }
                         .thenBy { it.product.priceCents }
                         .thenBy { it.product.id },
                 )
                 .toList()
 
-            val bestCandidate = candidates.firstOrNull() ?: break
-            val improvesAllocation = totalBeforeCandidate == 0L ||
-                bestCandidate.objective <= currentObjective + OBJECTIVE_EPSILON
-            if (!improvesAllocation) break
+            val bestCandidate = candidates.firstOrNull() ?: break.also {
+                debug("stop no affordable candidate cash=$cashRemaining quantities=${proposedQuantities.debugQuantities()}")
+            }
+            debug(
+                "candidate product=${bestCandidate.product.name} price=${bestCandidate.product.priceCents} " +
+                    "cash=$cashRemaining targetTotal=$targetTotalValue currentObjective=$currentObjective " +
+                    "candidateObjective=${bestCandidate.objective} deficitCents=${bestCandidate.deficitCents} " +
+                    "improves=${bestCandidate.objective < currentObjective} " +
+                    "quantities=${proposedQuantities.debugQuantities()}",
+            )
+            if (bestCandidate.objective >= currentObjective) {
+                debug("stop no target improvement cash=$cashRemaining quantities=${proposedQuantities.debugQuantities()}")
+                break
+            }
 
             proposedQuantities[bestCandidate.product.id] =
                 proposedQuantities.getValue(bestCandidate.product.id) + 1L
             cashRemaining -= bestCandidate.product.priceCents
+            debug("buy product=${bestCandidate.product.name} cash=$cashRemaining quantities=${proposedQuantities.debugQuantities()}")
         }
 
         val totalValue = totalPortfolioValue(products, previousQuantities, proposedQuantities)
@@ -119,6 +142,10 @@ class AllocationCalculator {
             )
         }
 
+        debug(
+            "result invested=${monthlyDcaCents - cashRemaining} cash=$cashRemaining " +
+                "lines=${lines.joinToString { line -> "${line.productId}:${line.proposedQuantity}:${line.proposedAmountCents}:${line.estimatedAllocationBps}:${line.driftBps}" }}",
+        )
         return AllocationCalculationResult.Success(
             lines = lines,
             cashRemainingCents = cashRemaining,
@@ -126,35 +153,33 @@ class AllocationCalculator {
         )
     }
 
-    private fun objective(
+
+    private fun targetValueObjective(
         products: List<AllocationProduct>,
         previousQuantities: Map<Long, Long>,
         proposedQuantities: Map<Long, Long>,
+        targetTotalValue: Long,
     ): Double {
-        val totalValue = totalPortfolioValue(products, previousQuantities, proposedQuantities)
-        if (totalValue == 0L) {
-            return products.sumOf {
-                val target = it.targetAllocationBps.toDouble()
-                target * target
-            }
-        }
+        if (targetTotalValue <= 0L) return 0.0
         return products.sumOf { product ->
-            val actual = productValue(product, previousQuantities, proposedQuantities) *
-                FULL_ALLOCATION_BPS.toDouble() / totalValue
-            val drift = actual - product.targetAllocationBps
+            val targetValue = targetValueCents(product, targetTotalValue)
+            val drift = productValue(product, previousQuantities, proposedQuantities) - targetValue
             drift * drift
         }
     }
 
-    private fun targetDeficitBps(
+    private fun targetDeficitCents(
         product: AllocationProduct,
-        products: List<AllocationProduct>,
         previousQuantities: Map<Long, Long>,
         proposedQuantities: Map<Long, Long>,
-    ): Int {
-        val totalValue = totalPortfolioValue(products, previousQuantities, proposedQuantities)
-        return product.targetAllocationBps -
-            allocationBps(product, totalValue, previousQuantities, proposedQuantities)
+        targetTotalValue: Long,
+    ): Double {
+        return targetValueCents(product, targetTotalValue) -
+            productValue(product, previousQuantities, proposedQuantities)
+    }
+
+    private fun targetValueCents(product: AllocationProduct, targetTotalValue: Long): Double {
+        return targetTotalValue * product.targetAllocationBps.toDouble() / FULL_ALLOCATION_BPS
     }
 
     private fun allocationBps(
@@ -187,14 +212,30 @@ class AllocationCalculator {
         return quantity * product.priceCents
     }
 
+
+    private fun AllocationProduct.debugSummary(): String {
+        return "$id:$name target=$targetAllocationBps initial=$initialQuantity price=$priceCents"
+    }
+
+    private fun Map<Long, Long>.debugQuantities(): String {
+        return entries.joinToString(prefix = "[", postfix = "]") { "${it.key}=${it.value}" }
+    }
+
+    private fun debug(message: String) {
+        if (BuildConfig.DEBUG) {
+            println("$TAG: $message")
+        }
+    }
+
     private data class AllocationCandidate(
         val product: AllocationProduct,
         val objective: Double,
-        val deficitBps: Int,
+        val deficitCents: Double,
     )
 
     private companion object {
         const val FULL_ALLOCATION_BPS = 10_000
-        const val OBJECTIVE_EPSILON = 0.000001
     }
 }
+
+private const val TAG = "AllocationCalculator"

@@ -9,6 +9,11 @@ object MoneyFormatter {
 
     fun formatCents(cents: Long): String = euroFormat.format(cents / 100.0)
 
+    fun formatPrice(cents: Long, currency: String?): String {
+        if (currency == "EUR" || currency.isNullOrBlank()) return formatCents(cents)
+        return "${"%.2f".format(Locale.FRANCE, cents / 100.0)} $currency"
+    }
+
     fun formatCentsInput(cents: Long): String = "%.2f".format(Locale.FRANCE, cents / 100.0)
 
     fun parseEuroToCents(input: String): Long? {

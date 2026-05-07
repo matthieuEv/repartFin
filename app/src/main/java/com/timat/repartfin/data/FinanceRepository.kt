@@ -6,6 +6,7 @@ import com.timat.repartfin.data.local.MonthlyPlanDao
 import com.timat.repartfin.data.local.MonthlyPlanEntity
 import com.timat.repartfin.data.local.MonthlyPurchaseDao
 import com.timat.repartfin.data.local.MonthlyPurchaseEntity
+import com.timat.repartfin.domain.AccountType
 import com.timat.repartfin.domain.PriceProvider
 import com.timat.repartfin.domain.PriceQuote
 import com.timat.repartfin.domain.ValidatedPurchase
@@ -15,13 +16,17 @@ interface FinanceRepositoryContract {
     fun observeAllProducts(): Flow<List<FinancialProductEntity>>
     fun observeActiveProducts(): Flow<List<FinancialProductEntity>>
     suspend fun getPlan(month: String): MonthlyPlanEntity?
+    suspend fun getPreviousDcaAmountBefore(month: String): Long?
+    suspend fun getCarryoverCashBefore(month: String): Long
     suspend fun getValidatedPurchasesBefore(month: String): List<ValidatedPurchase>
     suspend fun saveProduct(product: FinancialProductEntity): Long
     suspend fun removeProduct(product: FinancialProductEntity)
     suspend fun refreshPrice(product: FinancialProductEntity): PriceQuote
+    suspend fun exportCsv(): String
     suspend fun validateMonth(
         month: String,
         dcaAmountCents: Long,
+        cashRemainingCents: Long,
         purchases: List<MonthlyPurchaseEntity>,
     )
 }
@@ -37,6 +42,14 @@ class FinanceRepository(
     override fun observeActiveProducts(): Flow<List<FinancialProductEntity>> = productDao.observeActive()
 
     override suspend fun getPlan(month: String): MonthlyPlanEntity? = planDao.get(month)
+
+    override suspend fun getPreviousDcaAmountBefore(month: String): Long? {
+        return planDao.getLastValidatedBefore(month)?.dcaAmountCents
+    }
+
+    override suspend fun getCarryoverCashBefore(month: String): Long {
+        return planDao.getLastValidatedBefore(month)?.cashRemainingCents ?: 0L
+    }
 
     override suspend fun getValidatedPurchasesBefore(month: String): List<ValidatedPurchase> {
         return purchaseDao.getBeforeMonth(month).map {
@@ -56,6 +69,16 @@ class FinanceRepository(
         }
     }
 
+    suspend fun seedDebugProductsIfEmpty() {
+        if (productDao.countAll() == 0) {
+            debugProducts.forEach { productDao.upsert(it) }
+        }
+
+        productDao.getActiveWithoutEuroPrice().forEach { product ->
+            refreshPrice(product)
+        }
+    }
+
     override suspend fun refreshPrice(product: FinancialProductEntity): PriceQuote {
         val quote = priceProvider.getLatestPrice(product.isin)
         productDao.updatePrice(
@@ -68,18 +91,52 @@ class FinanceRepository(
         return quote
     }
 
+
+    override suspend fun exportCsv(): String {
+        return CsvExporter.export(
+            products = productDao.getAll(),
+            plans = planDao.getAll(),
+            purchases = purchaseDao.getAll(),
+        )
+    }
+
     override suspend fun validateMonth(
         month: String,
         dcaAmountCents: Long,
+        cashRemainingCents: Long,
         purchases: List<MonthlyPurchaseEntity>,
     ) {
         planDao.upsert(
             MonthlyPlanEntity(
                 month = month,
                 dcaAmountCents = dcaAmountCents,
+                cashRemainingCents = cashRemainingCents,
                 isValidated = true,
             ),
         )
         purchaseDao.replaceForMonth(month, purchases)
+    }
+
+    private companion object {
+
+        private val debugProducts = listOf(
+            debugProduct("EXEMPLE", "FR001400U5Q4", 6_000),
+            debugProduct("EXEMPLE_1", "FR0014010HV4", 1_000),
+            debugProduct("EXEMPLE_2", "FR0013412020", 1_000),
+            debugProduct("EXEMPLE_3", "LU1681038672", 1_000),
+            debugProduct("EXEMPLE_4", "IE00BL25JP72", 1_000),
+        )
+
+        private fun debugProduct(
+            name: String,
+            isin: String,
+            targetAllocationBps: Int,
+        ) = FinancialProductEntity(
+            name = name,
+            accountType = AccountType.PEA.name,
+            isin = isin,
+            targetAllocationBps = targetAllocationBps,
+            initialQuantity = 0L,
+        )
     }
 }

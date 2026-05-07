@@ -15,6 +15,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
+import java.time.YearMonth
 
 class MainViewModelTest {
     @get:Rule
@@ -46,6 +47,7 @@ class MainViewModelTest {
         assertEquals(validatedMonth.plusMonths(1), viewModel.uiState.value.month)
         assertNotNull(repository.validatedPlans[validatedMonth.toString()])
         assertEquals(1L, repository.savedPurchases.single().quantity)
+        assertEquals(1_000L, repository.savedPurchases.single().priceCents)
     }
 
     @Test
@@ -78,6 +80,13 @@ class MainViewModelTest {
                 initialProducts = listOf(
                     product(id = 1, targetBps = 10_000, priceCents = 1_000, currency = "USD"),
                 ),
+                refreshQuote = PriceQuote(
+                    priceCents = 1_000,
+                    currency = "USD",
+                    symbol = "ABC",
+                    fetchedAtMillis = 1L,
+                    state = PriceState.Fresh,
+                ),
             ),
         )
         viewModel.setDcaText("10")
@@ -85,6 +94,52 @@ class MainViewModelTest {
         viewModel.validateMonth()
 
         assertNotNull(viewModel.uiState.value.error)
+    }
+
+    @Test
+    fun carryoverCashIsIncludedInAvailableBudget() = runTest {
+        val repository = FakeRepository(
+            initialProducts = listOf(
+                product(id = 1, targetBps = 10_000, priceCents = 1_500),
+            ),
+        )
+        val previousMonth = YearMonth.now().minusMonths(1).toString()
+        repository.validatedPlans[previousMonth] = MonthlyPlanEntity(
+            month = previousMonth,
+            dcaAmountCents = 1_000,
+            cashRemainingCents = 500,
+            isValidated = true,
+        )
+
+        val viewModel = MainViewModel(repository)
+        viewModel.setDcaText("10")
+
+        assertEquals(500L, viewModel.uiState.value.previousCashCents)
+        assertEquals(1_500L, viewModel.uiState.value.availableBudgetCents)
+        assertEquals(1L, viewModel.uiState.value.rows.single().proposedQuantity)
+    }
+
+
+
+    @Test
+    fun dcaAmountDefaultsToPreviousValidatedMonth() = runTest {
+        val repository = FakeRepository(
+            initialProducts = listOf(
+                product(id = 1, targetBps = 10_000, priceCents = 1_000),
+            ),
+        )
+        val previousMonth = YearMonth.now().minusMonths(1).toString()
+        repository.validatedPlans[previousMonth] = MonthlyPlanEntity(
+            month = previousMonth,
+            dcaAmountCents = 30_000,
+            cashRemainingCents = 250,
+            isValidated = true,
+        )
+
+        val viewModel = MainViewModel(repository)
+
+        assertEquals("300,00", viewModel.uiState.value.dcaText)
+        assertEquals(250L, viewModel.uiState.value.previousCashCents)
     }
 
     private fun product(
@@ -119,12 +174,27 @@ private class FakeRepository(
     private val productsFlow = MutableStateFlow(initialProducts)
     val validatedPlans = mutableMapOf<String, MonthlyPlanEntity>()
     val savedPurchases = mutableListOf<MonthlyPurchaseEntity>()
+    val refreshRequests = mutableListOf<Long>()
 
     override fun observeAllProducts(): Flow<List<FinancialProductEntity>> = productsFlow
 
     override fun observeActiveProducts(): Flow<List<FinancialProductEntity>> = productsFlow
 
     override suspend fun getPlan(month: String): MonthlyPlanEntity? = validatedPlans[month]
+
+    override suspend fun getPreviousDcaAmountBefore(month: String): Long? {
+        return validatedPlans.values
+            .filter { it.month < month && it.isValidated }
+            .maxByOrNull { it.month }
+            ?.dcaAmountCents
+    }
+
+    override suspend fun getCarryoverCashBefore(month: String): Long {
+        return validatedPlans.values
+            .filter { it.month < month && it.isValidated }
+            .maxByOrNull { it.month }
+            ?.cashRemainingCents ?: 0L
+    }
 
     override suspend fun getValidatedPurchasesBefore(month: String): List<ValidatedPurchase> {
         return savedPurchases
@@ -136,7 +206,10 @@ private class FakeRepository(
 
     override suspend fun removeProduct(product: FinancialProductEntity) = Unit
 
+    override suspend fun exportCsv(): String = "section;id\n"
+
     override suspend fun refreshPrice(product: FinancialProductEntity): PriceQuote {
+        refreshRequests.add(product.id)
         productsFlow.value = productsFlow.value.map {
             if (it.id == product.id) {
                 it.copy(
@@ -155,9 +228,15 @@ private class FakeRepository(
     override suspend fun validateMonth(
         month: String,
         dcaAmountCents: Long,
+        cashRemainingCents: Long,
         purchases: List<MonthlyPurchaseEntity>,
     ) {
-        validatedPlans[month] = MonthlyPlanEntity(month, dcaAmountCents, isValidated = true)
+        validatedPlans[month] = MonthlyPlanEntity(
+            month = month,
+            dcaAmountCents = dcaAmountCents,
+            cashRemainingCents = cashRemainingCents,
+            isValidated = true,
+        )
         savedPurchases.clear()
         savedPurchases.addAll(purchases)
     }

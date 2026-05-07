@@ -8,6 +8,7 @@ data class SettingsUiState(
     val form: ProductFormState = ProductFormState(),
     val allocationTotalBps: Int = 0,
     val isRefreshing: Boolean = false,
+    val csvExportContent: String? = null,
     val error: String? = null,
 )
 

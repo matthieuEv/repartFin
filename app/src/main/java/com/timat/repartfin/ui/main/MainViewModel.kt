@@ -9,11 +9,11 @@ import com.timat.repartfin.data.local.MonthlyPurchaseEntity
 import com.timat.repartfin.domain.AllocationCalculationResult
 import com.timat.repartfin.domain.AllocationCalculator
 import com.timat.repartfin.domain.MoneyFormatter
-import com.timat.repartfin.domain.PriceState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.time.YearMonth
@@ -26,14 +26,20 @@ class MainViewModel(
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     private var products: List<FinancialProductEntity> = emptyList()
-    private var quantityOverrides = mutableMapOf<Long, String>()
-    private var priceStates = mutableMapOf<Long, PriceState>()
+    private var didRefreshPricesOnLaunch = false
 
     init {
         viewModelScope.launch {
             repository.observeActiveProducts().collectLatest { activeProducts ->
                 products = activeProducts
                 reloadMonth(_uiState.value.month, keepDcaText = true)
+            }
+        }
+        viewModelScope.launch {
+            val initialProducts = repository.observeActiveProducts().first { it.isNotEmpty() }
+            if (!didRefreshPricesOnLaunch) {
+                didRefreshPricesOnLaunch = true
+                refreshProducts(initialProducts, showSuccessMessage = false)
             }
         }
     }
@@ -51,24 +57,34 @@ class MainViewModel(
         recalculate()
     }
 
-    fun updateQuantity(productId: Long, value: String) {
-        quantityOverrides[productId] = value
-        recalculate()
-    }
-
-    fun clearManualQuantities() {
-        quantityOverrides.clear()
-        recalculate()
-    }
-
     fun refreshPrices() {
         viewModelScope.launch {
-            _uiState.update { it.copy(isRefreshingPrices = true, error = null) }
-            products.forEach { product ->
-                val quote = repository.refreshPrice(product)
-                priceStates[product.id] = quote.state
-            }
-            _uiState.update { it.copy(isRefreshingPrices = false) }
+            refreshProducts(products, showSuccessMessage = true)
+        }
+    }
+
+    fun snackbarShown() {
+        _uiState.update { it.copy(snackbarMessage = null) }
+    }
+
+    private suspend fun refreshProducts(
+        productsToRefresh: List<FinancialProductEntity>,
+        showSuccessMessage: Boolean,
+    ) {
+        if (productsToRefresh.isEmpty()) return
+        _uiState.update { it.copy(isRefreshingPrices = true, error = null) }
+        productsToRefresh.forEach { product ->
+            repository.refreshPrice(product)
+        }
+        _uiState.update {
+            it.copy(
+                isRefreshingPrices = false,
+                snackbarMessage = if (showSuccessMessage) {
+                    "Prix des lignes actualisés."
+                } else {
+                    it.snackbarMessage
+                },
+            )
         }
     }
 
@@ -108,30 +124,36 @@ class MainViewModel(
             repository.validateMonth(
                 month = state.month.toString(),
                 dcaAmountCents = dcaCents,
+                cashRemainingCents = state.cashRemainingCents,
                 purchases = purchases,
             )
-            quantityOverrides.clear()
             reloadMonth(state.month.plusMonths(1), keepDcaText = false)
         }
     }
 
     private fun setMonth(month: YearMonth) {
         viewModelScope.launch {
-            quantityOverrides.clear()
             reloadMonth(month, keepDcaText = false)
         }
     }
 
     private suspend fun reloadMonth(month: YearMonth, keepDcaText: Boolean) {
-        val plan = repository.getPlan(month.toString())
-        _uiState.update {
-            it.copy(
+        val monthKey = month.toString()
+        val plan = repository.getPlan(monthKey)
+        val previousDcaAmountCents = repository.getPreviousDcaAmountBefore(monthKey)
+        val previousCashCents = repository.getCarryoverCashBefore(monthKey)
+        _uiState.update { state ->
+            val fallbackDcaText = (plan?.dcaAmountCents ?: previousDcaAmountCents)
+                ?.let(MoneyFormatter::formatCentsInput)
+                .orEmpty()
+            state.copy(
                 month = month,
-                dcaText = if (keepDcaText) {
-                    it.dcaText
+                dcaText = if (keepDcaText && state.dcaText.isNotBlank()) {
+                    state.dcaText
                 } else {
-                    plan?.dcaAmountCents?.let(MoneyFormatter::formatCentsInput).orEmpty()
+                    fallbackDcaText
                 },
+                previousCashCents = previousCashCents,
                 isValidated = plan?.isValidated == true,
                 isLoading = false,
             )
@@ -140,90 +162,93 @@ class MainViewModel(
     }
 
     private fun recalculate() {
-        val state = _uiState.value
-        val dcaCents = MoneyFormatter.parseEuroToCents(state.dcaText)
+        viewModelScope.launch {
+            recalculate(
+                sourceState = _uiState.value,
+                sourceProducts = products,
+            )
+        }
+    }
+
+    private suspend fun recalculate(
+        sourceState: MainUiState,
+        sourceProducts: List<FinancialProductEntity>,
+    ) {
+        val dcaCents = MoneyFormatter.parseEuroToCents(sourceState.dcaText)
         if (dcaCents == null) {
-            _uiState.update { it.copy(error = "Montant DCA invalide.", calculationError = null) }
+            _uiState.update {
+                it.copy(
+                    error = "Montant DCA invalide.",
+                    calculationError = null,
+                )
+            }
             return
         }
 
-        viewModelScope.launch {
-            val previousPurchases = repository.getValidatedPurchasesBefore(state.month.toString())
-            val invalidPriceProduct = products.firstOrNull {
-                it.lastPriceCents == null || it.lastPriceCurrency != "EUR"
+        val availableBudgetCents = dcaCents + sourceState.previousCashCents
+        val previousPurchases = repository.getValidatedPurchasesBefore(sourceState.month.toString())
+        val invalidPriceProduct = sourceProducts.firstOrNull {
+            it.lastPriceCents == null || it.lastPriceCurrency != "EUR"
+        }
+        if (invalidPriceProduct != null) {
+            _uiState.update {
+                it.copy(
+                    rows = sourceProducts.map { product -> product.toFallbackRow() },
+                    availableBudgetCents = availableBudgetCents,
+                    cashRemainingCents = availableBudgetCents,
+                    totalInvestedCents = 0L,
+                    error = "Prix EUR indisponible pour ${invalidPriceProduct.name}.",
+                    calculationError = null,
+                )
             }
-            if (invalidPriceProduct != null) {
+            return
+        }
+
+        val result = calculator.calculate(
+            products = sourceProducts.mapNotNull { it.toAllocationProduct() },
+            validatedPurchases = previousPurchases,
+            monthlyDcaCents = availableBudgetCents,
+        )
+        when (result) {
+            is AllocationCalculationResult.Error -> {
                 _uiState.update {
                     it.copy(
-                        rows = products.map { product -> product.toFallbackRow() },
-                        cashRemainingCents = dcaCents,
+                        rows = sourceProducts.map { product -> product.toFallbackRow() },
+                        availableBudgetCents = availableBudgetCents,
+                        cashRemainingCents = availableBudgetCents,
                         totalInvestedCents = 0L,
-                        error = "Prix EUR indisponible pour ${invalidPriceProduct.name}.",
-                        calculationError = null,
+                        error = result.message,
+                        calculationError = result.reason,
                     )
                 }
-                return@launch
             }
 
-            val overrides = quantityOverrides.mapNotNull { (productId, text) ->
-                if (text.isBlank()) {
-                    productId to 0L
-                } else {
-                    text.toLongOrNull()?.let { productId to it }
-                }
-            }.toMap()
-            if (overrides.size != quantityOverrides.size) {
-                _uiState.update { it.copy(error = "Quantité manuelle invalide.", calculationError = null) }
-                return@launch
-            }
-
-            val result = calculator.calculate(
-                products = products.mapNotNull { it.toAllocationProduct() },
-                validatedPurchases = previousPurchases,
-                monthlyDcaCents = dcaCents,
-                quantityOverrides = overrides,
-            )
-            when (result) {
-                is AllocationCalculationResult.Error -> {
-                    _uiState.update {
-                        it.copy(
-                            rows = products.map { product -> product.toFallbackRow() },
-                            cashRemainingCents = dcaCents,
-                            totalInvestedCents = 0L,
-                            error = result.message,
-                            calculationError = result.reason,
-                        )
-                    }
-                }
-
-                is AllocationCalculationResult.Success -> {
-                    val linesByProduct = result.lines.associateBy { it.productId }
-                    _uiState.update {
-                        it.copy(
-                            rows = products.map { product ->
-                                val line = linesByProduct.getValue(product.id)
-                                MainProductRow(
-                                    productId = product.id,
-                                    name = product.name,
-                                    accountType = product.accountType,
-                                    isin = product.isin,
-                                    targetAllocationBps = product.targetAllocationBps,
-                                    priceCents = product.lastPriceCents,
-                                    priceCurrency = product.lastPriceCurrency,
-                                    priceState = priceStates[product.id] ?: PriceState.Cached,
-                                    quantityText = quantityOverrides[product.id] ?: line.proposedQuantity.toString(),
-                                    proposedQuantity = line.proposedQuantity,
-                                    proposedAmountCents = line.proposedAmountCents,
-                                    estimatedAllocationBps = line.estimatedAllocationBps,
-                                    driftBps = line.driftBps,
-                                )
-                            },
-                            cashRemainingCents = result.cashRemainingCents,
-                            totalInvestedCents = result.totalInvestedCents,
-                            error = null,
-                            calculationError = null,
-                        )
-                    }
+            is AllocationCalculationResult.Success -> {
+                val linesByProduct = result.lines.associateBy { it.productId }
+                _uiState.update {
+                    it.copy(
+                        rows = sourceProducts.map { product ->
+                            val line = linesByProduct.getValue(product.id)
+                            MainProductRow(
+                                productId = product.id,
+                                name = product.name,
+                                accountType = product.accountType,
+                                isin = product.isin,
+                                targetAllocationBps = product.targetAllocationBps,
+                                priceCents = product.lastPriceCents,
+                                priceCurrency = product.lastPriceCurrency,
+                                proposedQuantity = line.proposedQuantity,
+                                proposedAmountCents = line.proposedAmountCents,
+                                estimatedAllocationBps = line.estimatedAllocationBps,
+                                driftBps = line.driftBps,
+                            )
+                        },
+                        availableBudgetCents = availableBudgetCents,
+                        cashRemainingCents = result.cashRemainingCents,
+                        totalInvestedCents = result.totalInvestedCents,
+                        error = null,
+                        calculationError = null,
+                    )
                 }
             }
         }
@@ -238,10 +263,8 @@ class MainViewModel(
             targetAllocationBps = targetAllocationBps,
             priceCents = lastPriceCents,
             priceCurrency = lastPriceCurrency,
-            priceState = if (lastPriceCents == null) PriceState.Unavailable else PriceState.Cached,
-            quantityText = quantityOverrides[id].orEmpty(),
-            proposedQuantity = quantityOverrides[id]?.toLongOrNull() ?: 0L,
-            proposedAmountCents = (quantityOverrides[id]?.toLongOrNull() ?: 0L) * (lastPriceCents ?: 0L),
+            proposedQuantity = 0L,
+            proposedAmountCents = 0L,
             estimatedAllocationBps = 0,
             driftBps = -targetAllocationBps,
         )

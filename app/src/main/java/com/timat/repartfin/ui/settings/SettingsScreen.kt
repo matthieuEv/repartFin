@@ -1,5 +1,6 @@
 package com.timat.repartfin.ui.settings
 
+import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -29,14 +31,18 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import com.timat.repartfin.data.local.FinancialProductEntity
 import com.timat.repartfin.domain.AccountType
 import com.timat.repartfin.domain.MoneyFormatter
+import java.io.File
 
 @Composable
 fun SettingsScreen(
@@ -44,6 +50,32 @@ fun SettingsScreen(
     onBack: () -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
+    val context = LocalContext.current
+
+    LaunchedEffect(state.csvExportContent) {
+        val csv = state.csvExportContent ?: return@LaunchedEffect
+        try {
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val file = File(exportDir, "repartfin-export.csv")
+            file.writeText(csv)
+            val uri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                file,
+            )
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/csv"
+                putExtra(Intent.EXTRA_SUBJECT, "Export repartFin")
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(shareIntent, "Partager l'export CSV"))
+            viewModel.exportShared()
+        } catch (_: Exception) {
+            viewModel.exportFailed("Impossible de partager l'export CSV.")
+        }
+    }
+
     SettingsScreenContent(
         state = state,
         onBack = onBack,
@@ -57,6 +89,7 @@ fun SettingsScreen(
         onEdit = viewModel::edit,
         onRemove = viewModel::remove,
         onRefreshPrice = viewModel::refreshPrice,
+        onExportCsv = viewModel::exportCsv,
     )
 }
 
@@ -75,6 +108,7 @@ private fun SettingsScreenContent(
     onEdit: (FinancialProductEntity) -> Unit,
     onRemove: (FinancialProductEntity) -> Unit,
     onRefreshPrice: (FinancialProductEntity) -> Unit,
+    onExportCsv: () -> Unit,
 ) {
     Scaffold(
         topBar = {
@@ -109,11 +143,20 @@ private fun SettingsScreenContent(
             }
             item {
                 val totalOk = state.allocationTotalBps == 10_000
-                Text(
-                    text = "Total cible : ${MoneyFormatter.formatBps(state.allocationTotalBps)}",
-                    color = if (totalOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.titleMedium,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Total cible : ${MoneyFormatter.formatBps(state.allocationTotalBps)}",
+                        color = if (totalOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    OutlinedButton(
+                        onClick = onExportCsv,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.Outlined.Share, contentDescription = null)
+                        Text("Exporter CSV")
+                    }
+                }
             }
             if (state.error != null) {
                 item {
@@ -242,7 +285,9 @@ private fun ProductSettingsCard(
                 )
             }
             Text("Cible ${MoneyFormatter.formatBps(product.targetAllocationBps)} · Initial ${product.initialQuantity} parts")
-            Text("Prix ${product.lastPriceCents?.let(MoneyFormatter::formatCents) ?: "indisponible"} · ${product.yahooSymbol ?: "symbole non résolu"}")
+            Text(
+                "Prix ${product.lastPriceCents?.let { MoneyFormatter.formatPrice(it, product.lastPriceCurrency) } ?: "indisponible"} · ${product.yahooSymbol ?: "symbole non résolu"}",
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 IconButton(onClick = onRefreshPrice) {
                     Icon(Icons.Outlined.Refresh, contentDescription = "Rafraîchir")

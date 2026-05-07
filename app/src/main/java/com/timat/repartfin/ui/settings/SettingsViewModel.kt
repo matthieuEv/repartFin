@@ -72,21 +72,36 @@ class SettingsViewModel(
             initialQuantity == null || initialQuantity < 0 -> setError("Quantité initiale invalide.")
             else -> viewModelScope.launch {
                 val existing = _uiState.value.products.firstOrNull { it.id == form.editingProductId }
-                repository.saveProduct(
-                    FinancialProductEntity(
-                        id = form.editingProductId ?: 0L,
-                        name = form.name.trim(),
-                        accountType = form.accountType.name,
-                        isin = form.isin.trim().uppercase(),
-                        targetAllocationBps = targetBps,
-                        initialQuantity = initialQuantity,
-                        yahooSymbol = existing?.yahooSymbol,
-                        lastPriceCents = existing?.lastPriceCents,
-                        lastPriceCurrency = existing?.lastPriceCurrency,
-                        lastPriceFetchedAtMillis = existing?.lastPriceFetchedAtMillis,
-                        isActive = true,
-                    ),
+                val normalizedIsin = form.isin.trim().uppercase()
+                val canReuseExistingPrice = existing?.isin == normalizedIsin
+                val productToSave = FinancialProductEntity(
+                    id = form.editingProductId ?: 0L,
+                    name = form.name.trim(),
+                    accountType = form.accountType.name,
+                    isin = normalizedIsin,
+                    targetAllocationBps = targetBps,
+                    initialQuantity = initialQuantity,
+                    yahooSymbol = existing?.yahooSymbol.takeIf { canReuseExistingPrice },
+                    lastPriceCents = existing?.lastPriceCents.takeIf { canReuseExistingPrice },
+                    lastPriceCurrency = existing?.lastPriceCurrency.takeIf { canReuseExistingPrice },
+                    lastPriceFetchedAtMillis = existing?.lastPriceFetchedAtMillis.takeIf { canReuseExistingPrice },
+                    isActive = true,
                 )
+
+                _uiState.update { it.copy(isRefreshing = true, error = null) }
+                val savedProductId = repository.saveProduct(productToSave)
+                val savedProduct = productToSave.copy(id = savedProductId)
+                val quote = repository.refreshPrice(savedProduct)
+                _uiState.update {
+                    it.copy(
+                        isRefreshing = false,
+                        error = if (quote.priceCents == null) {
+                            "Produit enregistré, mais prix indisponible pour ${savedProduct.name}."
+                        } else {
+                            null
+                        },
+                    )
+                }
                 clearForm()
             }
         }

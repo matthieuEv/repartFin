@@ -1,14 +1,16 @@
 package com.timat.repartfin.domain
 
 import com.timat.repartfin.BuildConfig
+import java.math.BigDecimal
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 class AllocationCalculator {
     fun calculate(
         products: List<AllocationProduct>,
         validatedPurchases: List<ValidatedPurchase>,
         monthlyDcaCents: Long,
-        quantityOverrides: Map<Long, Long> = emptyMap(),
+        quantityOverrides: Map<Long, BigDecimal> = emptyMap(),
     ): AllocationCalculationResult {
         debug("start dca=$monthlyDcaCents products=${products.joinToString { it.debugSummary() }} validated=${validatedPurchases.joinToString()}")
         if (products.isEmpty()) {
@@ -23,20 +25,24 @@ class AllocationCalculator {
                 "La somme des allocations cible doit être égale à 100 %.",
             )
         }
-        if (products.any { it.priceCents <= 0L }) {
+        val calculationProducts = products.map { product ->
+            product.copy(priceCents = product.priceCentsForCalculation())
+        }
+
+        if (calculationProducts.any { it.priceCents <= 0L }) {
             return AllocationCalculationResult.Error(
                 AllocationError.InvalidPrice,
                 "Tous les produits doivent avoir un prix EUR disponible.",
             )
         }
-        if (monthlyDcaCents < 0L || quantityOverrides.values.any { it < 0L }) {
+        if (monthlyDcaCents < 0L || quantityOverrides.values.any { it < BigDecimal.ZERO }) {
             return AllocationCalculationResult.Error(
                 AllocationError.InvalidOverride,
                 "Les montants et quantités doivent être positifs.",
             )
         }
 
-        val productsById = products.associateBy { it.id }
+        val productsById = calculationProducts.associateBy { it.id }
         if (quantityOverrides.keys.any { it !in productsById }) {
             return AllocationCalculationResult.Error(
                 AllocationError.InvalidOverride,
@@ -46,12 +52,12 @@ class AllocationCalculator {
 
         val previousQuantities = validatedPurchases
             .groupBy { it.productId }
-            .mapValues { (_, purchases) -> purchases.sumOf { it.quantity } }
-        val proposedQuantities = products.associate { product ->
-            product.id to (quantityOverrides[product.id] ?: 0L)
+            .mapValues { (_, purchases) -> purchases.sumOfBigDecimal { it.quantity } }
+        val proposedQuantities = calculationProducts.associate { product ->
+            product.id to (quantityOverrides[product.id] ?: BigDecimal.ZERO)
         }.toMutableMap()
-        var cashRemaining = monthlyDcaCents - products.sumOf { product ->
-            proposedQuantities.getValue(product.id) * product.priceCents
+        var cashRemaining = monthlyDcaCents - calculationProducts.sumOfLong { product ->
+            proposedQuantities.getValue(product.id).amountCents(product.priceCents)
         }
 
         if (cashRemaining < 0L) {
@@ -62,27 +68,31 @@ class AllocationCalculator {
         }
 
         val lockedProductIds = quantityOverrides.keys
-        val targetTotalValue = totalPortfolioValue(products, previousQuantities, proposedQuantities) + cashRemaining
+        val targetTotalValue = totalPortfolioValue(
+            calculationProducts,
+            previousQuantities,
+            proposedQuantities,
+        ).toDouble() + cashRemaining
         while (true) {
             val currentObjective = targetValueObjective(
-                products,
+                calculationProducts,
                 previousQuantities,
                 proposedQuantities,
                 targetTotalValue,
             )
-            val candidates = products
+            val candidates = calculationProducts
                 .asSequence()
                 .filter { it.id !in lockedProductIds }
                 .filter { it.priceCents <= cashRemaining }
                 .map { product ->
-                    proposedQuantities[product.id] = proposedQuantities.getValue(product.id) + 1L
+                    proposedQuantities[product.id] = proposedQuantities.getValue(product.id) + BigDecimal.ONE
                     val candidateObjective = targetValueObjective(
-                        products,
+                        calculationProducts,
                         previousQuantities,
                         proposedQuantities,
                         targetTotalValue,
                     )
-                    proposedQuantities[product.id] = proposedQuantities.getValue(product.id) - 1L
+                    proposedQuantities[product.id] = proposedQuantities.getValue(product.id) - BigDecimal.ONE
                     AllocationCandidate(
                         product = product,
                         objective = candidateObjective,
@@ -118,13 +128,13 @@ class AllocationCalculator {
             }
 
             proposedQuantities[bestCandidate.product.id] =
-                proposedQuantities.getValue(bestCandidate.product.id) + 1L
+                proposedQuantities.getValue(bestCandidate.product.id) + BigDecimal.ONE
             cashRemaining -= bestCandidate.product.priceCents
             debug("buy product=${bestCandidate.product.name} cash=$cashRemaining quantities=${proposedQuantities.debugQuantities()}")
         }
 
-        val totalValue = totalPortfolioValue(products, previousQuantities, proposedQuantities)
-        val lines = products.map { product ->
+        val totalValue = totalPortfolioValue(calculationProducts, previousQuantities, proposedQuantities)
+        val lines = calculationProducts.map { product ->
             val proposedQuantity = proposedQuantities.getValue(product.id)
             val estimatedBps = allocationBps(
                 product,
@@ -135,7 +145,8 @@ class AllocationCalculator {
             AllocationLine(
                 productId = product.id,
                 proposedQuantity = proposedQuantity,
-                proposedAmountCents = proposedQuantity * product.priceCents,
+                priceCents = product.priceCents,
+                proposedAmountCents = proposedQuantity.amountCents(product.priceCents),
                 estimatedAllocationBps = estimatedBps,
                 targetAllocationBps = product.targetAllocationBps,
                 driftBps = estimatedBps - product.targetAllocationBps,
@@ -156,68 +167,73 @@ class AllocationCalculator {
 
     private fun targetValueObjective(
         products: List<AllocationProduct>,
-        previousQuantities: Map<Long, Long>,
-        proposedQuantities: Map<Long, Long>,
-        targetTotalValue: Long,
+        previousQuantities: Map<Long, BigDecimal>,
+        proposedQuantities: Map<Long, BigDecimal>,
+        targetTotalValue: Double,
     ): Double {
-        if (targetTotalValue <= 0L) return 0.0
+        if (targetTotalValue <= 0.0) return 0.0
         return products.sumOf { product ->
             val targetValue = targetValueCents(product, targetTotalValue)
-            val drift = productValue(product, previousQuantities, proposedQuantities) - targetValue
+            val drift = productValue(product, previousQuantities, proposedQuantities).toDouble() - targetValue
             drift * drift
         }
     }
 
     private fun targetDeficitCents(
         product: AllocationProduct,
-        previousQuantities: Map<Long, Long>,
-        proposedQuantities: Map<Long, Long>,
-        targetTotalValue: Long,
+        previousQuantities: Map<Long, BigDecimal>,
+        proposedQuantities: Map<Long, BigDecimal>,
+        targetTotalValue: Double,
     ): Double {
         return targetValueCents(product, targetTotalValue) -
-            productValue(product, previousQuantities, proposedQuantities)
+            productValue(product, previousQuantities, proposedQuantities).toDouble()
     }
 
-    private fun targetValueCents(product: AllocationProduct, targetTotalValue: Long): Double {
+    private fun targetValueCents(product: AllocationProduct, targetTotalValue: Double): Double {
         return targetTotalValue * product.targetAllocationBps.toDouble() / FULL_ALLOCATION_BPS
     }
 
     private fun allocationBps(
         product: AllocationProduct,
-        totalValue: Long,
-        previousQuantities: Map<Long, Long>,
-        proposedQuantities: Map<Long, Long>,
+        totalValue: BigDecimal,
+        previousQuantities: Map<Long, BigDecimal>,
+        proposedQuantities: Map<Long, BigDecimal>,
     ): Int {
-        if (totalValue <= 0L) return 0
+        if (totalValue <= BigDecimal.ZERO) return 0
         return (productValue(product, previousQuantities, proposedQuantities) *
-            FULL_ALLOCATION_BPS.toDouble() / totalValue).roundToInt()
+            FULL_ALLOCATION_BPS.toBigDecimal()).divide(totalValue, 8, java.math.RoundingMode.HALF_UP).toDouble().roundToInt()
     }
 
     private fun totalPortfolioValue(
         products: List<AllocationProduct>,
-        previousQuantities: Map<Long, Long>,
-        proposedQuantities: Map<Long, Long>,
-    ): Long = products.sumOf { product ->
+        previousQuantities: Map<Long, BigDecimal>,
+        proposedQuantities: Map<Long, BigDecimal>,
+    ): BigDecimal = products.sumOfBigDecimal { product ->
         productValue(product, previousQuantities, proposedQuantities)
     }
 
     private fun productValue(
         product: AllocationProduct,
-        previousQuantities: Map<Long, Long>,
-        proposedQuantities: Map<Long, Long>,
-    ): Long {
+        previousQuantities: Map<Long, BigDecimal>,
+        proposedQuantities: Map<Long, BigDecimal>,
+    ): BigDecimal {
         val quantity = product.initialQuantity +
-            (previousQuantities[product.id] ?: 0L) +
-            (proposedQuantities[product.id] ?: 0L)
-        return quantity * product.priceCents
+            (previousQuantities[product.id] ?: BigDecimal.ZERO) +
+            (proposedQuantities[product.id] ?: BigDecimal.ZERO)
+        return quantity * product.priceCents.toBigDecimal()
     }
 
 
     private fun AllocationProduct.debugSummary(): String {
-        return "$id:$name target=$targetAllocationBps initial=$initialQuantity price=$priceCents"
+        return "$id:$name target=$targetAllocationBps initial=$initialQuantity price=$priceCents account=$accountType"
     }
 
-    private fun Map<Long, Long>.debugQuantities(): String {
+    private fun AllocationProduct.priceCentsForCalculation(): Long {
+        if (accountType != AccountType.PEA) return priceCents
+        return ((priceCents / 100.0).roundToLong().coerceAtLeast(1L)) * 100L
+    }
+
+    private fun Map<Long, BigDecimal>.debugQuantities(): String {
         return entries.joinToString(prefix = "[", postfix = "]") { "${it.key}=${it.value}" }
     }
 
@@ -239,3 +255,15 @@ class AllocationCalculator {
 }
 
 private const val TAG = "AllocationCalculator"
+
+private fun <T> Iterable<T>.sumOfBigDecimal(selector: (T) -> BigDecimal): BigDecimal {
+    return fold(BigDecimal.ZERO) { total, item -> total + selector(item) }
+}
+
+private fun <T> Iterable<T>.sumOfLong(selector: (T) -> Long): Long {
+    return fold(0L) { total, item -> total + selector(item) }
+}
+
+private fun BigDecimal.amountCents(priceCents: Long): Long {
+    return multiply(priceCents.toBigDecimal()).setScale(0, java.math.RoundingMode.HALF_UP).toLong()
+}

@@ -237,7 +237,7 @@ private fun ProductForm(
                     onValueChange = onInitialQuantityChange,
                     label = { Text("Parts initiales") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -284,7 +284,7 @@ private fun ProductSettingsCard(
                     label = { Text(if (product.isActive) "Actif" else "Archivé") },
                 )
             }
-            Text("Cible ${MoneyFormatter.formatBps(product.targetAllocationBps)} · Initial ${product.initialQuantity} parts")
+            Text("Cible ${MoneyFormatter.formatBps(product.targetAllocationBps)} · Initial ${MoneyFormatter.formatQuantity(product.initialQuantity)} parts")
             Text(
                 "Prix ${product.lastPriceCents?.let { MoneyFormatter.formatPrice(it, product.lastPriceCurrency) } ?: "indisponible"} · ${product.yahooSymbol ?: "symbole non résolu"}",
             )

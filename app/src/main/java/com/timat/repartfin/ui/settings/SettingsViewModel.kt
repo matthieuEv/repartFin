@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.math.BigDecimal
 import kotlin.math.roundToInt
 
 class SettingsViewModel(
@@ -43,7 +44,7 @@ class SettingsViewModel(
                     accountType = product.account,
                     isin = product.isin,
                     targetPercent = (product.targetAllocationBps / 100.0).toString(),
-                    initialQuantity = product.initialQuantity.toString(),
+                    initialQuantity = product.initialQuantity.stripTrailingZeros().toPlainString(),
                 ),
                 error = null,
             )
@@ -64,12 +65,12 @@ class SettingsViewModel(
         val form = _uiState.value.form
         val targetBps = form.targetPercent.replace(',', '.').toDoubleOrNull()
             ?.let { (it * 100).roundToInt() }
-        val initialQuantity = form.initialQuantity.toLongOrNull()
+        val initialQuantity = form.initialQuantity.replace(',', '.').toBigDecimalOrNull()
         when {
             form.name.isBlank() -> setError("Nom obligatoire.")
             form.isin.isBlank() -> setError("ISIN obligatoire.")
             targetBps == null || targetBps < 0 -> setError("Allocation cible invalide.")
-            initialQuantity == null || initialQuantity < 0 -> setError("Quantité initiale invalide.")
+            initialQuantity == null || initialQuantity < BigDecimal.ZERO -> setError("Quantité initiale invalide.")
             else -> viewModelScope.launch {
                 val existing = _uiState.value.products.firstOrNull { it.id == form.editingProductId }
                 val normalizedIsin = form.isin.trim().uppercase()

@@ -11,6 +11,7 @@ import com.timat.repartfin.domain.PriceProvider
 import com.timat.repartfin.domain.PriceQuote
 import com.timat.repartfin.domain.ValidatedPurchase
 import kotlinx.coroutines.flow.Flow
+import java.math.BigDecimal
 
 interface FinanceRepositoryContract {
     fun observeAllProducts(): Flow<List<FinancialProductEntity>>
@@ -136,7 +137,7 @@ class FinanceRepository(
             accountType = AccountType.PEA.name,
             isin = isin,
             targetAllocationBps = targetAllocationBps,
-            initialQuantity = 0L,
+            initialQuantity = BigDecimal.ZERO,
         )
     }
 }

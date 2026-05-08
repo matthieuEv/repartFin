@@ -17,6 +17,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
+import java.math.BigDecimal
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SettingsViewModelTest {
@@ -74,7 +75,7 @@ class SettingsViewModelTest {
             accountType = "PEA",
             isin = isin,
             targetAllocationBps = 10_000,
-            initialQuantity = 0,
+            initialQuantity = BigDecimal.ZERO,
             yahooSymbol = symbol,
             lastPriceCents = priceCents,
             lastPriceCurrency = "EUR",

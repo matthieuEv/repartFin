@@ -2,6 +2,7 @@ package com.timat.repartfin.data.local
 
 import androidx.room.Database
 import androidx.room.RoomDatabase
+import androidx.room.TypeConverters
 
 @Database(
     entities = [
@@ -9,9 +10,10 @@ import androidx.room.RoomDatabase
         MonthlyPlanEntity::class,
         MonthlyPurchaseEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
+@TypeConverters(BigDecimalConverters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun financialProductDao(): FinancialProductDao
     abstract fun monthlyPlanDao(): MonthlyPlanDao

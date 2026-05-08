@@ -1,6 +1,8 @@
 package com.timat.repartfin.ui.main
 
 import com.timat.repartfin.domain.AllocationError
+import com.timat.repartfin.data.RealCsvImportPreview
+import java.math.BigDecimal
 import java.time.YearMonth
 
 data class MainUiState(
@@ -15,6 +17,9 @@ data class MainUiState(
     val isRefreshingPrices: Boolean = false,
     val isValidated: Boolean = false,
     val snackbarMessage: String? = null,
+    val realCsvImportPreview: RealCsvImportPreview? = null,
+    val realCsvImportCashText: String = "",
+    val realCsvImportReplaceConfirmed: Boolean = false,
     val error: String? = null,
     val calculationError: AllocationError? = null,
 )
@@ -26,8 +31,9 @@ data class MainProductRow(
     val isin: String,
     val targetAllocationBps: Int,
     val priceCents: Long?,
+    val calculationPriceCents: Long?,
     val priceCurrency: String?,
-    val proposedQuantity: Long,
+    val proposedQuantity: BigDecimal,
     val proposedAmountCents: Long,
     val estimatedAllocationBps: Int,
     val driftBps: Int,

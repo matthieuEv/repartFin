@@ -1,5 +1,7 @@
 package com.timat.repartfin.domain
 
+import java.math.BigDecimal
+
 enum class AccountType {
     PEA,
     CTO,
@@ -23,18 +25,20 @@ data class AllocationProduct(
     val id: Long,
     val name: String,
     val targetAllocationBps: Int,
-    val initialQuantity: Long,
+    val initialQuantity: BigDecimal,
     val priceCents: Long,
+    val accountType: AccountType = AccountType.CTO,
 )
 
 data class ValidatedPurchase(
     val productId: Long,
-    val quantity: Long,
+    val quantity: BigDecimal,
 )
 
 data class AllocationLine(
     val productId: Long,
-    val proposedQuantity: Long,
+    val proposedQuantity: BigDecimal,
+    val priceCents: Long,
     val proposedAmountCents: Long,
     val estimatedAllocationBps: Int,
     val targetAllocationBps: Int,

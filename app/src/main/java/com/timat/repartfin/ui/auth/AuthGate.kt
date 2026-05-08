@@ -35,9 +35,15 @@ fun AuthGate(
                 ?: AuthState.Pending,
         )
     }
+    var authAttempt by remember { mutableStateOf(0) }
+
+    fun retryAuthentication() {
+        authState = AuthState.Pending
+        authAttempt++
+    }
 
     if (authState == AuthState.Pending) {
-        LaunchedEffect(Unit) {
+        LaunchedEffect(authAttempt) {
             biometricSecurity.authenticate(
                 activity = activity,
                 onSuccess = { authState = AuthState.Authenticated },
@@ -48,11 +54,15 @@ fun AuthGate(
 
     when (val state = authState) {
         AuthState.Authenticated -> content()
-        AuthState.Pending -> LockScreen(message = "Authentification requise.")
+        AuthState.Pending -> LockScreen(
+            message = "Authentification requise.",
+            retryLabel = "Réessayer l'authentification",
+            onRetry = ::retryAuthentication,
+        )
         is AuthState.Blocked -> LockScreen(
             message = "Accès bloqué. Code erreur : ${state.errorCode.name}",
             retryLabel = if (state.errorCode == AuthErrorCode.AUTH_FAILED) "Réessayer" else null,
-            onRetry = { authState = AuthState.Pending },
+            onRetry = ::retryAuthentication,
         )
     }
 }

@@ -5,6 +5,7 @@ import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.timat.repartfin.domain.AccountType
 import com.timat.repartfin.domain.AllocationProduct
+import java.math.BigDecimal
 
 @Entity(
     tableName = "financial_products",
@@ -17,7 +18,7 @@ data class FinancialProductEntity(
     val accountType: String,
     val isin: String,
     val targetAllocationBps: Int,
-    val initialQuantity: Long,
+    val initialQuantity: BigDecimal,
     val yahooSymbol: String? = null,
     val lastPriceCents: Long? = null,
     val lastPriceCurrency: String? = null,
@@ -33,6 +34,7 @@ data class FinancialProductEntity(
             targetAllocationBps = targetAllocationBps,
             initialQuantity = initialQuantity,
             priceCents = price,
+            accountType = account,
         )
     }
 

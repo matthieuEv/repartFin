@@ -18,7 +18,10 @@ import com.timat.repartfin.ui.settings.SettingsScreen
 import com.timat.repartfin.ui.settings.SettingsViewModel
 
 @Composable
-fun AppNavigation(container: AppContainer) {
+fun AppNavigation(
+    container: AppContainer,
+    onOpenCsvDocument: ((String) -> Unit, (String) -> Unit) -> Unit,
+) {
     val navController = rememberNavController()
     NavHost(
         navController = navController,
@@ -38,6 +41,7 @@ fun AppNavigation(container: AppContainer) {
             MainScreen(
                 viewModel = viewModel,
                 onOpenSettings = { navController.navigate("settings") },
+                onOpenCsvDocument = onOpenCsvDocument,
             )
         }
         composable("settings") {

@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import java.math.BigDecimal
 
 @Entity(
     tableName = "monthly_purchases",
@@ -25,7 +26,7 @@ data class MonthlyPurchaseEntity(
     val id: Long = 0L,
     val month: String,
     val productId: Long,
-    val quantity: Long,
+    val quantity: BigDecimal,
     val priceCents: Long,
     val investedAmountCents: Long,
 )

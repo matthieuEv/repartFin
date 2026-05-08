@@ -6,6 +6,7 @@ import com.timat.repartfin.data.local.MonthlyPurchaseEntity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.math.BigDecimal
 
 class CsvExporterTest {
     @Test
@@ -18,7 +19,7 @@ class CsvExporterTest {
                     accountType = "PEA",
                     isin = "FR001400U5Q4",
                     targetAllocationBps = 6_000,
-                    initialQuantity = 2,
+                    initialQuantity = 2.toBigDecimal(),
                     yahooSymbol = "WPEA.PA",
                     lastPriceCents = 582,
                     lastPriceCurrency = "EUR",
@@ -39,7 +40,7 @@ class CsvExporterTest {
                     id = 10,
                     month = "2026-05",
                     productId = 1,
-                    quantity = 31,
+                    quantity = 31.toBigDecimal(),
                     priceCents = 582,
                     investedAmountCents = 18_042,
                 ),

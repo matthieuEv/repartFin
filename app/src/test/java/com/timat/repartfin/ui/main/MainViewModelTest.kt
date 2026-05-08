@@ -13,8 +13,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import java.math.BigDecimal
 import java.time.YearMonth
 
 class MainViewModelTest {
@@ -46,8 +48,37 @@ class MainViewModelTest {
 
         assertEquals(validatedMonth.plusMonths(1), viewModel.uiState.value.month)
         assertNotNull(repository.validatedPlans[validatedMonth.toString()])
-        assertEquals(1L, repository.savedPurchases.single().quantity)
+        assertEquals(BigDecimal.ONE, repository.savedPurchases.single().quantity)
         assertEquals(1_000L, repository.savedPurchases.single().priceCents)
+    }
+
+    @Test
+    fun peaValidationUsesRoundedWholeEuroPriceAndCash() = runTest {
+        val repository = FakeRepository(
+            initialProducts = listOf(
+                product(id = 1, targetBps = 10_000, priceCents = 1_551),
+            ),
+            refreshQuote = PriceQuote(
+                priceCents = 1_551,
+                currency = "EUR",
+                symbol = "ABC.PA",
+                fetchedAtMillis = 1L,
+                state = PriceState.Fresh,
+            ),
+        )
+        val viewModel = MainViewModel(repository)
+        viewModel.setDcaText("32")
+
+        assertEquals(1_600L, viewModel.uiState.value.rows.single().calculationPriceCents)
+        assertEquals(3_200L, viewModel.uiState.value.totalInvestedCents)
+        assertEquals(0L, viewModel.uiState.value.cashRemainingCents)
+
+        val validatedMonth = viewModel.uiState.value.month
+        viewModel.validateMonth()
+
+        assertEquals(1_600L, repository.savedPurchases.single().priceCents)
+        assertEquals(3_200L, repository.savedPurchases.single().investedAmountCents)
+        assertEquals(0L, repository.validatedPlans.getValue(validatedMonth.toString()).cashRemainingCents)
     }
 
     @Test
@@ -70,7 +101,7 @@ class MainViewModelTest {
         viewModel.refreshPrices()
 
         assertEquals(null, viewModel.uiState.value.error)
-        assertEquals(1L, viewModel.uiState.value.rows.single().proposedQuantity)
+        assertEquals(BigDecimal.ONE, viewModel.uiState.value.rows.single().proposedQuantity)
     }
 
     @Test
@@ -116,7 +147,7 @@ class MainViewModelTest {
 
         assertEquals(500L, viewModel.uiState.value.previousCashCents)
         assertEquals(1_500L, viewModel.uiState.value.availableBudgetCents)
-        assertEquals(1L, viewModel.uiState.value.rows.single().proposedQuantity)
+        assertEquals(BigDecimal.ONE, viewModel.uiState.value.rows.single().proposedQuantity)
     }
 
 
@@ -142,19 +173,99 @@ class MainViewModelTest {
         assertEquals(250L, viewModel.uiState.value.previousCashCents)
     }
 
+    @Test
+    fun realCsvImportPreviewsAndAppliesCurrentMonthPurchasesAndCash() = runTest {
+        val month = YearMonth.now()
+        val repository = FakeRepository(
+            initialProducts = listOf(
+                product(
+                    id = 1,
+                    targetBps = 10_000,
+                    priceCents = 1_000,
+                    isin = "IE0002XZSHO1",
+                    accountType = "PEA",
+                ),
+            ),
+        )
+        val viewModel = MainViewModel(repository)
+        viewModel.setDcaText("300")
+
+        viewModel.previewRealCsvImport(
+            """
+            "date","account_type","category","type","symbol","shares","amount","currency"
+            "${month}-02","PEA","TRADING","BUY","IE0002XZSHO1","28.0000000000","-168.17","EUR"
+            "${month}-02","PEA","CASH","TRANSFER_IN","","","","EUR"
+            """.trimIndent(),
+        )
+
+        assertEquals(1, viewModel.uiState.value.realCsvImportPreview?.importedCount)
+        viewModel.setRealCsvImportCashText("12,34")
+        viewModel.applyRealCsvImport()
+
+        assertEquals(month, viewModel.uiState.value.month)
+        assertEquals(30_000L, repository.validatedPlans.getValue(month.toString()).dcaAmountCents)
+        assertEquals(1_234L, repository.validatedPlans.getValue(month.toString()).cashRemainingCents)
+        assertEquals(BigDecimal("28.0000000000"), repository.savedPurchases.single().quantity)
+        assertEquals(16_817L, repository.savedPurchases.single().investedAmountCents)
+    }
+
+    @Test
+    fun realCsvImportRequiresConfirmationBeforeReplacingValidatedMonth() = runTest {
+        val month = YearMonth.now()
+        val repository = FakeRepository(
+            initialProducts = listOf(
+                product(
+                    id = 1,
+                    targetBps = 10_000,
+                    priceCents = 1_000,
+                    isin = "IE0002XZSHO1",
+                    accountType = "PEA",
+                ),
+            ),
+        )
+        repository.validatedPlans[month.toString()] = MonthlyPlanEntity(
+            month = month.toString(),
+            dcaAmountCents = 30_000,
+            cashRemainingCents = 500,
+            isValidated = true,
+        )
+        val viewModel = MainViewModel(repository)
+        viewModel.setDcaText("300")
+        viewModel.previewRealCsvImport(
+            """
+            "date","account_type","category","type","symbol","shares","amount","currency"
+            "${month}-02","PEA","TRADING","BUY","IE0002XZSHO1","1.0000000000","-10.00","EUR"
+            """.trimIndent(),
+        )
+        viewModel.setRealCsvImportCashText("1")
+
+        viewModel.applyRealCsvImport()
+
+        assertTrue(repository.savedPurchases.isEmpty())
+        assertNotNull(viewModel.uiState.value.error)
+
+        viewModel.setRealCsvImportReplaceConfirmed(true)
+        viewModel.applyRealCsvImport()
+
+        assertEquals(BigDecimal("1.0000000000"), repository.savedPurchases.single().quantity)
+        assertEquals(100L, repository.validatedPlans.getValue(month.toString()).cashRemainingCents)
+    }
+
     private fun product(
         id: Long,
         targetBps: Int,
         priceCents: Long?,
         currency: String? = "EUR",
+        isin: String = "FR000000000$id",
+        accountType: String = "PEA",
     ): FinancialProductEntity {
         return FinancialProductEntity(
             id = id,
             name = "Product $id",
-            accountType = "PEA",
-            isin = "FR000000000$id",
+            accountType = accountType,
+            isin = isin,
             targetAllocationBps = targetBps,
-            initialQuantity = 0,
+            initialQuantity = BigDecimal.ZERO,
             lastPriceCents = priceCents,
             lastPriceCurrency = currency,
         )

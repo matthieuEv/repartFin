@@ -3,6 +3,7 @@ package com.timat.repartfin.domain
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.math.BigDecimal
 
 class AllocationCalculatorTest {
     private val calculator = AllocationCalculator()
@@ -16,7 +17,7 @@ class AllocationCalculatorTest {
         )
 
         val success = result as AllocationCalculationResult.Success
-        assertEquals(0L, success.lines.single().proposedQuantity)
+        assertEquals(BigDecimal.ZERO, success.lines.single().proposedQuantity)
         assertEquals(5_000L, success.cashRemainingCents)
     }
 
@@ -27,13 +28,13 @@ class AllocationCalculatorTest {
                 product(id = 1, targetBps = 5_000, initialQuantity = 10, priceCents = 1_000),
                 product(id = 2, targetBps = 5_000, initialQuantity = 0, priceCents = 1_000),
             ),
-            validatedPurchases = listOf(ValidatedPurchase(productId = 1, quantity = 5)),
+            validatedPurchases = listOf(ValidatedPurchase(productId = 1, quantity = 5.bd())),
             monthlyDcaCents = 3_000,
         )
 
         val success = result as AllocationCalculationResult.Success
-        assertEquals(0L, success.lines.first { it.productId == 1L }.proposedQuantity)
-        assertEquals(3L, success.lines.first { it.productId == 2L }.proposedQuantity)
+        assertEquals(BigDecimal.ZERO, success.lines.first { it.productId == 1L }.proposedQuantity)
+        assertEquals(3.bd(), success.lines.first { it.productId == 2L }.proposedQuantity)
     }
 
     @Test
@@ -43,7 +44,7 @@ class AllocationCalculatorTest {
                 product(id = 1, targetBps = 5_000, initialQuantity = 1, priceCents = 1_000),
                 product(id = 2, targetBps = 5_000, initialQuantity = 1, priceCents = 1_000),
             ),
-            validatedPurchases = listOf(ValidatedPurchase(productId = 1, quantity = 2)),
+            validatedPurchases = listOf(ValidatedPurchase(productId = 1, quantity = 2.bd())),
             monthlyDcaCents = 0,
         )
 
@@ -64,10 +65,55 @@ class AllocationCalculatorTest {
         )
 
         val success = result as AllocationCalculationResult.Success
-        assertEquals(1L, success.lines.sumOf { it.proposedQuantity })
+        assertEquals(1.bd(), success.lines.sumOfBigDecimal { it.proposedQuantity })
         assertEquals(300L, success.cashRemainingCents)
     }
 
+    @Test
+    fun peaProductsUseRoundedWholeEuroPricesForInvestmentAndCash() {
+        val result = calculator.calculate(
+            products = listOf(
+                product(
+                    id = 1,
+                    targetBps = 10_000,
+                    priceCents = 1_551,
+                    accountType = AccountType.PEA,
+                ),
+            ),
+            validatedPurchases = emptyList(),
+            monthlyDcaCents = 3_200,
+        )
+
+        val success = result as AllocationCalculationResult.Success
+        val line = success.lines.single()
+        assertEquals(1_600L, line.priceCents)
+        assertEquals(2.bd(), line.proposedQuantity)
+        assertEquals(3_200L, line.proposedAmountCents)
+        assertEquals(0L, success.cashRemainingCents)
+    }
+
+    @Test
+    fun ctoProductsKeepCentPricesForInvestmentAndCash() {
+        val result = calculator.calculate(
+            products = listOf(
+                product(
+                    id = 1,
+                    targetBps = 10_000,
+                    priceCents = 1_551,
+                    accountType = AccountType.CTO,
+                ),
+            ),
+            validatedPurchases = emptyList(),
+            monthlyDcaCents = 3_200,
+        )
+
+        val success = result as AllocationCalculationResult.Success
+        val line = success.lines.single()
+        assertEquals(1_551L, line.priceCents)
+        assertEquals(2.bd(), line.proposedQuantity)
+        assertEquals(3_102L, line.proposedAmountCents)
+        assertEquals(98L, success.cashRemainingCents)
+    }
 
     @Test
     fun optimizerCarriesCashWhenNextShareWorsensAllocation() {
@@ -86,7 +132,7 @@ class AllocationCalculatorTest {
         val success = result as AllocationCalculationResult.Success
         assertTrue(success.totalInvestedCents > 20_000)
         assertTrue(success.cashRemainingCents > 508L)
-        assertTrue(success.lines.first { it.productId == 3L }.proposedQuantity > 0L)
+        assertTrue(success.lines.first { it.productId == 3L }.proposedQuantity > BigDecimal.ZERO)
     }
 
 
@@ -101,7 +147,7 @@ class AllocationCalculatorTest {
         assertMaxReachableDriftAtMost(sixMonths, 1_500)
         assertMaxReachableDriftAtMost(twelveMonths, 900)
         assertMaxReachableDriftAtMost(twentyFourMonths, 500)
-        assertTrue(twentyFourMonths.quantityByProduct.getValue(4L) > 0L)
+        assertTrue(twentyFourMonths.quantityByProduct.getValue(4L) > BigDecimal.ZERO)
     }
 
     @Test
@@ -124,7 +170,7 @@ class AllocationCalculatorTest {
         )
 
         assertMaxReachableDriftAtMost(result, 650)
-        assertTrue(result.quantityByProduct.getValue(4L) > 0L)
+        assertTrue(result.quantityByProduct.getValue(4L) > BigDecimal.ZERO)
     }
 
     @Test
@@ -143,7 +189,7 @@ class AllocationCalculatorTest {
 
         assertMaxReachableDriftAtMost(result, 700)
         assertTrue(result.totalInvestedCents > 650_000L)
-        assertTrue(result.quantityByProduct.getValue(4L) > 0L)
+        assertTrue(result.quantityByProduct.getValue(4L) > BigDecimal.ZERO)
     }
 
     @Test
@@ -170,18 +216,18 @@ class AllocationCalculatorTest {
             ),
             validatedPurchases = emptyList(),
             monthlyDcaCents = 3_000,
-            quantityOverrides = mapOf(1L to 2L),
+            quantityOverrides = mapOf(1L to 2.bd()),
         )
 
         val success = result as AllocationCalculationResult.Success
-        assertEquals(2L, success.lines.first { it.productId == 1L }.proposedQuantity)
-        assertTrue(success.lines.first { it.productId == 2L }.proposedQuantity <= 1L)
+        assertEquals(2.bd(), success.lines.first { it.productId == 1L }.proposedQuantity)
+        assertTrue(success.lines.first { it.productId == 2L }.proposedQuantity <= BigDecimal.ONE)
 
         val error = calculator.calculate(
             products = listOf(product(id = 1, targetBps = 10_000, priceCents = 1_000)),
             validatedPurchases = emptyList(),
             monthlyDcaCents = 1_000,
-            quantityOverrides = mapOf(1L to 2L),
+            quantityOverrides = mapOf(1L to 2.bd()),
         ) as AllocationCalculationResult.Error
         assertEquals(AllocationError.OverrideExceedsBudget, error.reason)
     }
@@ -212,17 +258,21 @@ class AllocationCalculatorTest {
             carryoverCents = result.cashRemainingCents
             totalInvested += result.totalInvestedCents
             purchases += result.lines
-                .filter { it.proposedQuantity > 0L }
+                .filter { it.proposedQuantity > BigDecimal.ZERO }
                 .map { ValidatedPurchase(it.productId, it.proposedQuantity) }
         }
 
         val quantities = finalProducts.associate { product ->
-            product.id to purchases.filter { it.productId == product.id }.sumOf { it.quantity }
+            product.id to purchases.filter { it.productId == product.id }.sumOfBigDecimal { it.quantity }
         }
-        val totalValue = finalProducts.sumOf { product -> quantities.getValue(product.id) * product.priceCents }
+        val totalValue = finalProducts.sumOfBigDecimal { product -> quantities.getValue(product.id) * product.priceCents.toBigDecimal() }
         val allocationByProduct = finalProducts.associate { product ->
-            val value = quantities.getValue(product.id) * product.priceCents
-            product.id to if (totalValue == 0L) 0 else (value * 10_000.0 / totalValue).toInt()
+            val value = quantities.getValue(product.id) * product.priceCents.toBigDecimal()
+            product.id to if (totalValue == BigDecimal.ZERO) {
+                0
+            } else {
+                value.multiply(10_000.toBigDecimal()).divide(totalValue, 8, java.math.RoundingMode.HALF_UP).toInt()
+            }
         }
         return SimulationResult(
             products = finalProducts,
@@ -252,17 +302,17 @@ class AllocationCalculatorTest {
 
     private fun exampleProducts(prices: Map<Long, Long>): List<AllocationProduct> {
         return listOf(
-            AllocationProduct(1L, "EXEMPLE", 6_000, initialQuantity = 0L, priceCents = prices.getValue(1L)),
-            AllocationProduct(2L, "EXEMPLE_1", 1_000, initialQuantity = 0L, priceCents = prices.getValue(2L)),
-            AllocationProduct(3L, "EXEMPLE_2", 1_000, initialQuantity = 0L, priceCents = prices.getValue(3L)),
-            AllocationProduct(4L, "EXEMPLE_3", 1_000, initialQuantity = 0L, priceCents = prices.getValue(4L)),
-            AllocationProduct(5L, "EXEMPLE_4", 1_000, initialQuantity = 0L, priceCents = prices.getValue(5L)),
+            AllocationProduct(1L, "EXEMPLE", 6_000, initialQuantity = BigDecimal.ZERO, priceCents = prices.getValue(1L)),
+            AllocationProduct(2L, "EXEMPLE_1", 1_000, initialQuantity = BigDecimal.ZERO, priceCents = prices.getValue(2L)),
+            AllocationProduct(3L, "EXEMPLE_2", 1_000, initialQuantity = BigDecimal.ZERO, priceCents = prices.getValue(3L)),
+            AllocationProduct(4L, "EXEMPLE_3", 1_000, initialQuantity = BigDecimal.ZERO, priceCents = prices.getValue(4L)),
+            AllocationProduct(5L, "EXEMPLE_4", 1_000, initialQuantity = BigDecimal.ZERO, priceCents = prices.getValue(5L)),
         )
     }
 
     private data class SimulationResult(
         val products: List<AllocationProduct>,
-        val quantityByProduct: Map<Long, Long>,
+        val quantityByProduct: Map<Long, BigDecimal>,
         val allocationByProduct: Map<Long, Int>,
         val lastMonth: AllocationCalculationResult.Success,
         val totalInvestedCents: Long,
@@ -284,13 +334,23 @@ class AllocationCalculatorTest {
         targetBps: Int,
         initialQuantity: Long = 0,
         priceCents: Long,
+        accountType: AccountType = AccountType.CTO,
     ): AllocationProduct {
         return AllocationProduct(
             id = id,
             name = "Product $id",
             targetAllocationBps = targetBps,
-            initialQuantity = initialQuantity,
+            initialQuantity = initialQuantity.bd(),
             priceCents = priceCents,
+            accountType = accountType,
         )
     }
+}
+
+private fun Long.bd(): BigDecimal = toBigDecimal()
+
+private fun Int.bd(): BigDecimal = toBigDecimal()
+
+private fun <T> Iterable<T>.sumOfBigDecimal(selector: (T) -> BigDecimal): BigDecimal {
+    return fold(BigDecimal.ZERO) { total, item -> total + selector(item) }
 }

@@ -6,28 +6,36 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -37,6 +45,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.timat.repartfin.domain.MoneyFormatter
 import kotlinx.coroutines.launch
@@ -49,6 +58,7 @@ private val MonthFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.FRA
 fun MainScreen(
     viewModel: MainViewModel,
     onOpenSettings: () -> Unit,
+    onOpenCsvDocument: ((String) -> Unit, (String) -> Unit) -> Unit,
 ) {
     val state by viewModel.uiState.collectAsState()
     MainScreenContent(
@@ -59,6 +69,13 @@ fun MainScreen(
         onDcaChange = viewModel::setDcaText,
         onRefreshPrices = viewModel::refreshPrices,
         onValidate = viewModel::validateMonth,
+        onPreviewRealCsvImport = viewModel::previewRealCsvImport,
+        onRealCsvImportFailed = viewModel::realCsvImportFailed,
+        onRealCsvImportCashChange = viewModel::setRealCsvImportCashText,
+        onRealCsvImportReplaceConfirmedChange = viewModel::setRealCsvImportReplaceConfirmed,
+        onCancelRealCsvImport = viewModel::cancelRealCsvImport,
+        onApplyRealCsvImport = viewModel::applyRealCsvImport,
+        onOpenCsvDocument = onOpenCsvDocument,
         onSnackbarShown = viewModel::snackbarShown,
     )
 }
@@ -73,6 +90,13 @@ private fun MainScreenContent(
     onDcaChange: (String) -> Unit,
     onRefreshPrices: () -> Unit,
     onValidate: () -> Unit,
+    onPreviewRealCsvImport: (String) -> Unit,
+    onRealCsvImportFailed: (String) -> Unit,
+    onRealCsvImportCashChange: (String) -> Unit,
+    onRealCsvImportReplaceConfirmedChange: (Boolean) -> Unit,
+    onCancelRealCsvImport: () -> Unit,
+    onApplyRealCsvImport: () -> Unit,
+    onOpenCsvDocument: ((String) -> Unit, (String) -> Unit) -> Unit,
     onSnackbarShown: () -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -144,9 +168,22 @@ private fun MainScreenContent(
                         onValidate()
                         coroutineScope.launch { listState.animateScrollToItem(0) }
                     },
+                    onImportRealCsv = {
+                        onOpenCsvDocument(onPreviewRealCsvImport, onRealCsvImportFailed)
+                    },
                 )
             }
         }
+    }
+
+    if (state.realCsvImportPreview != null) {
+        RealCsvImportDialog(
+            state = state,
+            onCashChange = onRealCsvImportCashChange,
+            onReplaceConfirmedChange = onRealCsvImportReplaceConfirmedChange,
+            onDismiss = onCancelRealCsvImport,
+            onConfirm = onApplyRealCsvImport,
+        )
     }
 }
 
@@ -205,6 +242,7 @@ private fun MonthAndBudgetCard(
 
 @Composable
 private fun ProductAllocationCard(row: MainProductRow) {
+    val isPea = row.accountType == "PEA"
     Card {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -229,9 +267,16 @@ private fun ProductAllocationCard(row: MainProductRow) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Montant à investir", style = MaterialTheme.typography.labelMedium)
                     Text(
-                        text = MoneyFormatter.formatCents(row.proposedAmountCents),
+                        if (isPea) "Prix à saisir" else "Montant à investir",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    Text(
+                        text = if (isPea) {
+                            MoneyFormatter.formatWholeEuros(row.proposedAmountCents)
+                        } else {
+                            MoneyFormatter.formatCents(row.proposedAmountCents)
+                        },
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = if (row.proposedAmountCents > 0L) {
@@ -242,7 +287,7 @@ private fun ProductAllocationCard(row: MainProductRow) {
                     )
                 }
                 Column(horizontalAlignment = Alignment.End) {
-                    Text("${row.proposedQuantity} part(s)", style = MaterialTheme.typography.bodyMedium)
+                    Text("${MoneyFormatter.formatQuantity(row.proposedQuantity)} part(s)", style = MaterialTheme.typography.bodyMedium)
                     Text("Objectif ${MoneyFormatter.formatBps(row.targetAllocationBps)}", style = MaterialTheme.typography.bodySmall)
                 }
             }
@@ -262,6 +307,7 @@ private fun ProductAllocationCard(row: MainProductRow) {
 private fun SummaryActions(
     state: MainUiState,
     onValidate: () -> Unit,
+    onImportRealCsv: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -269,6 +315,14 @@ private fun SummaryActions(
     ) {
         Text("Investi : ${MoneyFormatter.formatCents(state.totalInvestedCents)}")
         Text("Cash reporté au mois suivant : ${MoneyFormatter.formatCents(state.cashRemainingCents)}")
+        OutlinedButton(
+            onClick = onImportRealCsv,
+            enabled = state.rows.isNotEmpty(),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Icon(Icons.Outlined.UploadFile, contentDescription = null)
+            Text("Importer CSV réel")
+        }
         Button(
             onClick = onValidate,
             enabled = state.rows.isNotEmpty() && state.calculationError == null,
@@ -279,6 +333,93 @@ private fun SummaryActions(
     }
 }
 
+@Composable
+private fun RealCsvImportDialog(
+    state: MainUiState,
+    onCashChange: (String) -> Unit,
+    onReplaceConfirmedChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val preview = state.realCsvImportPreview ?: return
+    val parsedCash = MoneyFormatter.parseEuroToCents(state.realCsvImportCashText)
+    val cashIsValid = parsedCash != null && parsedCash >= 0L
+    val canConfirm = cashIsValid &&
+        preview.purchases.isNotEmpty() &&
+        (!state.isValidated || state.realCsvImportReplaceConfirmed)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Importer le CSV réel") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = state.realCsvImportCashText,
+                    onValueChange = onCashChange,
+                    label = { Text("Cash restant réel") },
+                    suffix = { Text("€") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (state.isValidated) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = state.realCsvImportReplaceConfirmed,
+                            onCheckedChange = onReplaceConfirmedChange,
+                        )
+                        Text("Remplacer le mois déjà validé")
+                    }
+                }
+                Text(
+                    "Lignes reconnues : ${preview.importedCount} · ignorées : ${preview.ignoredCount}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                preview.purchases.forEach { purchase ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(purchase.name, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${MoneyFormatter.formatQuantity(purchase.quantity)} part(s) · " +
+                                MoneyFormatter.formatCents(purchase.investedAmountCents),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                if (preview.ignoredRows.isNotEmpty()) {
+                    HorizontalDivider()
+                    Text("Ignorées", style = MaterialTheme.typography.labelMedium)
+                    preview.ignoredRows.take(5).forEach { ignored ->
+                        Text(
+                            "Ligne ${ignored.lineNumber} : ${ignored.reason}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (preview.ignoredRows.size > 5) {
+                        Text(
+                            "+ ${preview.ignoredRows.size - 5} autre(s)",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirm, enabled = canConfirm) {
+                Text("Importer")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Annuler")
+            }
+        },
+    )
+}
 
 private fun priceText(row: MainProductRow): String {
     return row.priceCents?.let { MoneyFormatter.formatPrice(it, row.priceCurrency) } ?: "Prix indisponible"

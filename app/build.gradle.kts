@@ -4,6 +4,35 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val releaseTag = providers.gradleProperty("releaseTag")
+    .orElse(providers.environmentVariable("GITHUB_REF_NAME"))
+    .orElse("v0.0.0-dev")
+    .get()
+    .removePrefix("refs/tags/")
+
+fun String.toAndroidVersionCode(): Int {
+    val match = Regex("""^v?(\d+)\.(\d+)\.(\d+)(?:[-+].*)?$""").matchEntire(this)
+        ?: error("Release tag '$this' must use semantic versioning, e.g. v1.2.3")
+    val major = match.groupValues[1].toInt()
+    val minor = match.groupValues[2].toInt()
+    val patch = match.groupValues[3].toInt()
+    require(minor <= 999 && patch <= 999) {
+        "Release tag '$this' has minor/patch values above 999, which cannot be encoded safely."
+    }
+    return maxOf(1, major * 1_000_000 + minor * 1_000 + patch)
+}
+
+val releaseSigningStoreFile = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
+val releaseSigningStorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+val releaseSigningKeyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+val releaseSigningKeyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
+val hasReleaseSigning = listOf(
+    releaseSigningStoreFile,
+    releaseSigningStorePassword,
+    releaseSigningKeyAlias,
+    releaseSigningKeyPassword,
+).all { !it.isNullOrBlank() }
+
 android {
     namespace = "com.timat.repartfin"
     compileSdk {
@@ -16,15 +45,28 @@ android {
         applicationId = "com.timat.repartfin"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = releaseTag.toAndroidVersionCode()
+        versionName = releaseTag
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(checkNotNull(releaseSigningStoreFile))
+                storePassword = releaseSigningStorePassword
+                keyAlias = releaseSigningKeyAlias
+                keyPassword = releaseSigningKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(
+                if (hasReleaseSigning) "release" else "debug",
+            )
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

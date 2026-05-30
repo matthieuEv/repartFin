@@ -130,6 +130,7 @@ private class FakeSettingsRepository(
     }
 
     override suspend fun getPlan(month: String): MonthlyPlanEntity? = null
+    override suspend fun getLastValidatedMonth(): String? = null
     override suspend fun getPreviousDcaAmountBefore(month: String): Long? = null
     override suspend fun getCarryoverCashBefore(month: String): Long = 0L
     override suspend fun getValidatedPurchasesBefore(month: String): List<ValidatedPurchase> = emptyList()

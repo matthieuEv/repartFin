@@ -34,6 +34,38 @@ class MainViewModelTest {
     }
 
     @Test
+    fun initialMonthDefaultsToCurrentMonthWhenNoPlanIsValidated() = runTest {
+        val viewModel = MainViewModel(FakeRepository())
+
+        assertEquals(YearMonth.now(), viewModel.uiState.value.month)
+    }
+
+    @Test
+    fun initialMonthUsesLatestValidatedMonth() = runTest {
+        val repository = FakeRepository()
+        val olderMonth = YearMonth.now().minusMonths(2).toString()
+        val latestMonth = YearMonth.now().minusMonths(1).toString()
+        repository.validatedPlans[olderMonth] = MonthlyPlanEntity(
+            month = olderMonth,
+            dcaAmountCents = 20_000,
+            cashRemainingCents = 100,
+            isValidated = true,
+        )
+        repository.validatedPlans[latestMonth] = MonthlyPlanEntity(
+            month = latestMonth,
+            dcaAmountCents = 30_000,
+            cashRemainingCents = 250,
+            isValidated = true,
+        )
+
+        val viewModel = MainViewModel(repository)
+
+        assertEquals(YearMonth.parse(latestMonth), viewModel.uiState.value.month)
+        assertEquals("300,00", viewModel.uiState.value.dcaText)
+        assertTrue(viewModel.uiState.value.isValidated)
+    }
+
+    @Test
     fun validationStoresPurchasesAndAdvancesMonth() = runTest {
         val repository = FakeRepository(
             initialProducts = listOf(
@@ -143,6 +175,7 @@ class MainViewModelTest {
         )
 
         val viewModel = MainViewModel(repository)
+        viewModel.nextMonth()
         viewModel.setDcaText("10")
 
         assertEquals(500L, viewModel.uiState.value.previousCashCents)
@@ -168,6 +201,7 @@ class MainViewModelTest {
         )
 
         val viewModel = MainViewModel(repository)
+        viewModel.nextMonth()
 
         assertEquals("300,00", viewModel.uiState.value.dcaText)
         assertEquals(250L, viewModel.uiState.value.previousCashCents)
@@ -292,6 +326,13 @@ private class FakeRepository(
     override fun observeActiveProducts(): Flow<List<FinancialProductEntity>> = productsFlow
 
     override suspend fun getPlan(month: String): MonthlyPlanEntity? = validatedPlans[month]
+
+    override suspend fun getLastValidatedMonth(): String? {
+        return validatedPlans.values
+            .filter { it.isValidated }
+            .maxByOrNull { it.month }
+            ?.month
+    }
 
     override suspend fun getPreviousDcaAmountBefore(month: String): Long? {
         return validatedPlans.values

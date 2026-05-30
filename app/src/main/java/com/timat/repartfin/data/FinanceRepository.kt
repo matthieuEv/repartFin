@@ -17,6 +17,7 @@ interface FinanceRepositoryContract {
     fun observeAllProducts(): Flow<List<FinancialProductEntity>>
     fun observeActiveProducts(): Flow<List<FinancialProductEntity>>
     suspend fun getPlan(month: String): MonthlyPlanEntity?
+    suspend fun getLastValidatedMonth(): String?
     suspend fun getPreviousDcaAmountBefore(month: String): Long?
     suspend fun getCarryoverCashBefore(month: String): Long
     suspend fun getValidatedPurchasesBefore(month: String): List<ValidatedPurchase>
@@ -43,6 +44,8 @@ class FinanceRepository(
     override fun observeActiveProducts(): Flow<List<FinancialProductEntity>> = productDao.observeActive()
 
     override suspend fun getPlan(month: String): MonthlyPlanEntity? = planDao.get(month)
+
+    override suspend fun getLastValidatedMonth(): String? = planDao.getLastValidated()?.month
 
     override suspend fun getPreviousDcaAmountBefore(month: String): Long? {
         return planDao.getLastValidatedBefore(month)?.dcaAmountCents

@@ -16,6 +16,9 @@ interface MonthlyPlanDao {
     @Query("SELECT * FROM monthly_plans WHERE month < :month AND isValidated = 1 ORDER BY month DESC LIMIT 1")
     suspend fun getLastValidatedBefore(month: String): MonthlyPlanEntity?
 
+    @Query("SELECT * FROM monthly_plans WHERE isValidated = 1 ORDER BY month DESC LIMIT 1")
+    suspend fun getLastValidated(): MonthlyPlanEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(plan: MonthlyPlanEntity)
 }

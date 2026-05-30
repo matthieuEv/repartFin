@@ -32,6 +32,8 @@ class MainViewModel(
 
     init {
         viewModelScope.launch {
+            val initialMonth = repository.getLastValidatedMonth()?.let(YearMonth::parse) ?: YearMonth.now()
+            _uiState.update { it.copy(month = initialMonth) }
             repository.observeActiveProducts().collectLatest { activeProducts ->
                 products = activeProducts
                 reloadMonth(_uiState.value.month, keepDcaText = true)

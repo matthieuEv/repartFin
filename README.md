@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="app/src/main/res/mipmap-xxxhdpi/ic_launcher.png" width="100" />
+</p>
+
 # repartFin
 
 A personal Android app for preparing a monthly investment allocation.
@@ -6,7 +10,7 @@ It helps decide what to buy each month based on a monthly DCA amount, leftover c
 
 ## Preview
 
-<!-- Add an app screenshot here. -->
+<img src="docs/screen.png" width="300" />
 
 ## Features
 

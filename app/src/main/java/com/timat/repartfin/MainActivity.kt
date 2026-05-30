@@ -14,6 +14,7 @@ import com.timat.repartfin.ui.AppNavigation
 import com.timat.repartfin.ui.auth.AndroidBiometricSecurity
 import com.timat.repartfin.ui.auth.AuthGate
 import com.timat.repartfin.ui.theme.ReportFinTheme
+import com.timat.repartfin.ui.update.UpdateGate
 
 class MainActivity : FragmentActivity() {
     private val container by lazy { AppContainer(this) }
@@ -33,10 +34,15 @@ class MainActivity : FragmentActivity() {
                         activity = this,
                         biometricSecurity = biometricSecurity,
                     ) {
-                        AppNavigation(
-                            container = container,
-                            onOpenCsvDocument = ::openCsvDocument,
-                        )
+                        UpdateGate(
+                            updateChecker = container.updateChecker,
+                            currentVersionName = BuildConfig.VERSION_NAME,
+                        ) {
+                            AppNavigation(
+                                container = container,
+                                onOpenCsvDocument = ::openCsvDocument,
+                            )
+                        }
                     }
                 }
             }

@@ -8,6 +8,8 @@ import com.timat.repartfin.data.FinanceRepository
 import com.timat.repartfin.data.local.AppDatabase
 import com.timat.repartfin.data.price.YahooFinanceApi
 import com.timat.repartfin.data.price.YahooPriceProvider
+import com.timat.repartfin.data.update.AppUpdateChecker
+import com.timat.repartfin.data.update.GitHubReleaseApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +43,13 @@ class AppContainer(context: Context) {
         .build()
         .create(YahooFinanceApi::class.java)
 
+    private val githubReleaseApi = Retrofit.Builder()
+        .baseUrl("https://api.github.com/")
+        .client(okHttpClient)
+        .addConverterFactory(GsonConverterFactory.create())
+        .build()
+        .create(GitHubReleaseApi::class.java)
+
     private val productDao = database.financialProductDao()
 
     val repository = FinanceRepository(
@@ -49,6 +58,8 @@ class AppContainer(context: Context) {
         purchaseDao = database.monthlyPurchaseDao(),
         priceProvider = YahooPriceProvider(yahooApi, productDao),
     )
+
+    val updateChecker = AppUpdateChecker(githubReleaseApi)
 
     init {
         if (BuildConfig.DEBUG) {

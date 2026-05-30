@@ -3,7 +3,6 @@ package com.timat.repartfin.domain
 import com.timat.repartfin.BuildConfig
 import java.math.BigDecimal
 import kotlin.math.roundToInt
-import kotlin.math.roundToLong
 
 class AllocationCalculator {
     fun calculate(
@@ -230,7 +229,7 @@ class AllocationCalculator {
 
     private fun AllocationProduct.priceCentsForCalculation(): Long {
         if (accountType != AccountType.PEA) return priceCents
-        return ((priceCents / 100.0).roundToLong().coerceAtLeast(1L)) * 100L
+        return (((priceCents + 99L) / 100L).coerceAtLeast(1L)) * 100L
     }
 
     private fun Map<Long, BigDecimal>.debugQuantities(): String {

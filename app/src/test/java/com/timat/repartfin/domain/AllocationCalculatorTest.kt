@@ -93,6 +93,28 @@ class AllocationCalculatorTest {
     }
 
     @Test
+    fun peaProductsRoundUnitPriceUpSoCashCannotBuyImpossibleShare() {
+        val result = calculator.calculate(
+            products = listOf(
+                product(
+                    id = 1,
+                    targetBps = 10_000,
+                    priceCents = 1_010,
+                    accountType = AccountType.PEA,
+                ),
+            ),
+            validatedPurchases = emptyList(),
+            monthlyDcaCents = 1_000,
+        )
+
+        val success = result as AllocationCalculationResult.Success
+        val line = success.lines.single()
+        assertEquals(1_100L, line.priceCents)
+        assertEquals(BigDecimal.ZERO, line.proposedQuantity)
+        assertEquals(1_000L, success.cashRemainingCents)
+    }
+
+    @Test
     fun ctoProductsKeepCentPricesForInvestmentAndCash() {
         val result = calculator.calculate(
             products = listOf(

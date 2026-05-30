@@ -1,5 +1,9 @@
 package com.timat.repartfin.ui.main
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.UploadFile
@@ -27,6 +32,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -40,10 +46,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -102,12 +111,23 @@ private fun MainScreenContent(
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
+    val context = LocalContext.current
+    var selectedCopyRow by remember { mutableStateOf<MainProductRow?>(null) }
 
     LaunchedEffect(state.snackbarMessage) {
         val message = state.snackbarMessage
         if (message != null) {
             snackbarHostState.showSnackbar(message)
             onSnackbarShown()
+        }
+    }
+
+    fun copyToClipboard(label: String, value: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
+        selectedCopyRow = null
+        coroutineScope.launch {
+            snackbarHostState.showSnackbar("$label copié")
         }
     }
 
@@ -159,7 +179,10 @@ private fun MainScreenContent(
                 }
             }
             items(state.rows, key = { it.productId }) { row ->
-                ProductAllocationCard(row = row)
+                ProductAllocationCard(
+                    row = row,
+                    onClick = { selectedCopyRow = row },
+                )
             }
             item {
                 SummaryActions(
@@ -183,6 +206,14 @@ private fun MainScreenContent(
             onReplaceConfirmedChange = onRealCsvImportReplaceConfirmedChange,
             onDismiss = onCancelRealCsvImport,
             onConfirm = onApplyRealCsvImport,
+        )
+    }
+
+    selectedCopyRow?.let { row ->
+        CopyOptionsBottomSheet(
+            row = row,
+            onDismiss = { selectedCopyRow = null },
+            onCopy = ::copyToClipboard,
         )
     }
 }
@@ -241,9 +272,16 @@ private fun MonthAndBudgetCard(
 }
 
 @Composable
-private fun ProductAllocationCard(row: MainProductRow) {
+private fun ProductAllocationCard(
+    row: MainProductRow,
+    onClick: () -> Unit,
+) {
     val isPea = row.accountType == "PEA"
-    Card {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
         Column(
             modifier = Modifier.padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -298,6 +336,77 @@ private fun ProductAllocationCard(row: MainProductRow) {
             ) {
                 Text("Après achat ${MoneyFormatter.formatBps(row.estimatedAllocationBps)}")
                 Text("Écart ${MoneyFormatter.formatBps(row.driftBps)}")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CopyOptionsBottomSheet(
+    row: MainProductRow,
+    onDismiss: () -> Unit,
+    onCopy: (String, String) -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = row.name,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = "Copier",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            CopyOptionButton(
+                label = "ISIN",
+                value = row.isin,
+                onCopy = onCopy,
+            )
+            CopyOptionButton(
+                label = "Nom",
+                value = row.name,
+                onCopy = onCopy,
+            )
+            CopyOptionButton(
+                label = "Prix à saisir",
+                value = amountToCopy(row),
+                onCopy = onCopy,
+            )
+        }
+    }
+}
+
+@Composable
+private fun CopyOptionButton(
+    label: String,
+    value: String,
+    onCopy: (String, String) -> Unit,
+) {
+    TextButton(
+        onClick = { onCopy(label, value) },
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Outlined.ContentCopy, contentDescription = null)
+            Column {
+                Text(label, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
     }
@@ -423,4 +532,12 @@ private fun RealCsvImportDialog(
 
 private fun priceText(row: MainProductRow): String {
     return row.priceCents?.let { MoneyFormatter.formatPrice(it, row.priceCurrency) } ?: "Prix indisponible"
+}
+
+private fun amountToCopy(row: MainProductRow): String {
+    return if (row.accountType == "PEA") {
+        MoneyFormatter.formatWholeEuros(row.proposedAmountCents)
+    } else {
+        MoneyFormatter.formatCents(row.proposedAmountCents)
+    }
 }

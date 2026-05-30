@@ -14,13 +14,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 @Composable
 fun AuthGate(
@@ -28,26 +29,21 @@ fun AuthGate(
     biometricSecurity: BiometricSecurity,
     content: @Composable () -> Unit,
 ) {
-    var authState by remember {
-        mutableStateOf<AuthState>(
-            biometricSecurity.availabilityError(activity)
-                ?.let(AuthState::Blocked)
-                ?: AuthState.Pending,
-        )
-    }
-    var authAttempt by remember { mutableStateOf(0) }
+    val authViewModel: AuthViewModel = viewModel()
 
-    fun retryAuthentication() {
-        authState = AuthState.Pending
-        authAttempt++
-    }
+    authViewModel.initialize(
+        biometricSecurity.availabilityError(activity)
+            ?.let(AuthState::Blocked)
+            ?: AuthState.Pending,
+    )
 
+    val authState = authViewModel.authState
     if (authState == AuthState.Pending) {
-        LaunchedEffect(authAttempt) {
+        LaunchedEffect(authViewModel.authAttempt) {
             biometricSecurity.authenticate(
                 activity = activity,
-                onSuccess = { authState = AuthState.Authenticated },
-                onError = { authState = AuthState.Blocked(it) },
+                onSuccess = authViewModel::authenticate,
+                onError = authViewModel::block,
             )
         }
     }
@@ -57,17 +53,47 @@ fun AuthGate(
         AuthState.Pending -> LockScreen(
             message = "Authentification requise.",
             retryLabel = "Réessayer l'authentification",
-            onRetry = ::retryAuthentication,
+            onRetry = authViewModel::retryAuthentication,
         )
         is AuthState.Blocked -> LockScreen(
             message = "Accès bloqué. Code erreur : ${state.errorCode.name}",
             retryLabel = if (state.errorCode == AuthErrorCode.AUTH_FAILED) "Réessayer" else null,
-            onRetry = ::retryAuthentication,
+            onRetry = authViewModel::retryAuthentication,
         )
     }
 }
 
-private sealed interface AuthState {
+internal class AuthViewModel : ViewModel() {
+    var authState by mutableStateOf<AuthState>(AuthState.Pending)
+        private set
+
+    var authAttempt by mutableStateOf(0)
+        private set
+
+    private var isInitialized = false
+
+    fun initialize(initialState: AuthState) {
+        if (!isInitialized) {
+            authState = initialState
+            isInitialized = true
+        }
+    }
+
+    fun retryAuthentication() {
+        authState = AuthState.Pending
+        authAttempt++
+    }
+
+    fun authenticate() {
+        authState = AuthState.Authenticated
+    }
+
+    fun block(errorCode: AuthErrorCode) {
+        authState = AuthState.Blocked(errorCode)
+    }
+}
+
+internal sealed interface AuthState {
     data object Pending : AuthState
     data object Authenticated : AuthState
     data class Blocked(val errorCode: AuthErrorCode) : AuthState

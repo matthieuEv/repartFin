@@ -10,7 +10,9 @@ It helps decide what to buy each month based on a monthly DCA amount, leftover c
 
 ## Preview
 
-<img src="docs/screen.png" width="300" />
+<p align="center">
+    <img src="docs/screen.png" width="300" />
+</p>
 
 ## Features
 

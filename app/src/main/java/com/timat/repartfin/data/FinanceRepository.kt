@@ -25,6 +25,7 @@ interface FinanceRepositoryContract {
     suspend fun removeProduct(product: FinancialProductEntity)
     suspend fun refreshPrice(product: FinancialProductEntity): PriceQuote
     suspend fun exportCsv(): String
+    suspend fun syncCurrentQuantities(quantitiesByProductId: Map<Long, BigDecimal>)
     suspend fun validateMonth(
         month: String,
         dcaAmountCents: Long,
@@ -104,12 +105,19 @@ class FinanceRepository(
         )
     }
 
+    override suspend fun syncCurrentQuantities(quantitiesByProductId: Map<Long, BigDecimal>) {
+        quantitiesByProductId.forEach { (productId, quantity) ->
+            productDao.updateCurrentQuantity(productId, quantity.coerceAtLeast(BigDecimal.ZERO))
+        }
+    }
+
     override suspend fun validateMonth(
         month: String,
         dcaAmountCents: Long,
         cashRemainingCents: Long,
         purchases: List<MonthlyPurchaseEntity>,
     ) {
+        val previousPurchases = purchaseDao.getForMonth(month)
         planDao.upsert(
             MonthlyPlanEntity(
                 month = month,
@@ -119,6 +127,31 @@ class FinanceRepository(
             ),
         )
         purchaseDao.replaceForMonth(month, purchases)
+        applyPurchaseDelta(previousPurchases, purchases)
+    }
+
+    private suspend fun applyPurchaseDelta(
+        previousPurchases: List<MonthlyPurchaseEntity>,
+        newPurchases: List<MonthlyPurchaseEntity>,
+    ) {
+        val previousByProduct = previousPurchases.groupQuantityByProduct()
+        val newByProduct = newPurchases.groupQuantityByProduct()
+        (previousByProduct.keys + newByProduct.keys).forEach { productId ->
+            val product = productDao.getById(productId) ?: return@forEach
+            val delta = (newByProduct[productId] ?: BigDecimal.ZERO) -
+                (previousByProduct[productId] ?: BigDecimal.ZERO)
+            productDao.updateCurrentQuantity(
+                id = productId,
+                quantity = (product.currentQuantity + delta).coerceAtLeast(BigDecimal.ZERO),
+            )
+        }
+    }
+
+    private fun List<MonthlyPurchaseEntity>.groupQuantityByProduct(): Map<Long, BigDecimal> {
+        return groupBy { it.productId }
+            .mapValues { (_, purchases) ->
+                purchases.fold(BigDecimal.ZERO) { total, purchase -> total + purchase.quantity }
+            }
     }
 
     private companion object {
@@ -140,7 +173,7 @@ class FinanceRepository(
             accountType = AccountType.PEA.name,
             isin = isin,
             targetAllocationBps = targetAllocationBps,
-            initialQuantity = BigDecimal.ZERO,
+            currentQuantity = BigDecimal.ZERO,
         )
     }
 }

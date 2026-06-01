@@ -18,8 +18,6 @@ data class MainUiState(
     val isValidated: Boolean = false,
     val snackbarMessage: String? = null,
     val realCsvImportPreview: RealCsvImportPreview? = null,
-    val realCsvImportCashText: String = "",
-    val realCsvImportReplaceConfirmed: Boolean = false,
     val error: String? = null,
     val calculationError: AllocationError? = null,
 )

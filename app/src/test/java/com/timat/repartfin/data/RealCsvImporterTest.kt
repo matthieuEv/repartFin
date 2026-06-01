@@ -67,6 +67,29 @@ class RealCsvImporterTest {
     }
 
     @Test
+    fun previewReportsOtherMonthsWithCompatibleBuyRows() {
+        val csv = """
+            "date","account_type","category","type","symbol","shares","amount","currency"
+            "2026-05-02","PEA","TRADING","BUY","IE0002XZSHO1","26.0000000000","-168.22","EUR"
+            "2026-04-02","PEA","TRADING","BUY","IE0002XZSHO1","28.0000000000","-168.17","EUR"
+            "2026-06-01","PEA","CASH","TRANSFER_IN","","","","EUR"
+            "2026-05-03","PEA","TRADING","BUY","UNKNOWN","1.0000000000","-10.00","EUR"
+        """.trimIndent()
+
+        val preview = RealCsvImporter.preview(
+            csv = csv,
+            month = "2026-06",
+            products = listOf(
+                product(id = 1, isin = "IE0002XZSHO1", accountType = "PEA", name = "World PEA"),
+            ),
+        )
+
+        assertEquals(0, preview.importedCount)
+        assertEquals(listOf("2026-05", "2026-04"), preview.importableMonths)
+        assertEquals(4, preview.ignoredCount)
+    }
+
+    @Test
     fun previewWithAllMatchingRowsImportsEverythingAndIgnoresNothing() {
         val csv = """
             "date","account_type","category","type","symbol","shares","amount","currency"
@@ -88,6 +111,29 @@ class RealCsvImporterTest {
         assertEquals(0, preview.ignoredCount)
         assertEquals(BigDecimal("28.0000000000"), preview.purchases.first { it.productId == 1L }.quantity)
         assertEquals(BigDecimal("0.1772700000"), preview.purchases.first { it.productId == 2L }.quantity)
+    }
+
+    @Test
+    fun previewAggregatesWholeCsvHoldingsForTrackedProducts() {
+        val csv = """
+            "date","account_type","category","type","symbol","shares","amount","currency"
+            "2026-01-02","PEA","TRADING","BUY","IE0002XZSHO1","28.0000000000","-168.17","EUR"
+            "2026-02-02","PEA","TRADING","SELL","IE0002XZSHO1","-3.0000000000","18.00","EUR"
+            "2026-02-02","PEA","CASH","DIVIDEND","IE0002XZSHO1","25.0000000000","1.00","EUR"
+            "2026-02-02","DEFAULT","TRADING","BUY","US02079K3059","0.1772700000","-45.00","EUR"
+        """.trimIndent()
+
+        val preview = RealCsvImporter.preview(
+            csv = csv,
+            month = "2026-02",
+            products = listOf(
+                product(id = 1, isin = "IE0002XZSHO1", accountType = "PEA", name = "World PEA"),
+                product(id = 2, isin = "US02079K3059", accountType = "CTO", name = "Alphabet"),
+            ),
+        )
+
+        assertEquals(BigDecimal("25.0000000000"), preview.holdings.first { it.productId == 1L }.quantity)
+        assertEquals(BigDecimal("0.1772700000"), preview.holdings.first { it.productId == 2L }.quantity)
     }
 
     @Test
@@ -167,7 +213,7 @@ class RealCsvImporterTest {
             accountType = accountType,
             isin = isin,
             targetAllocationBps = targetBps,
-            initialQuantity = BigDecimal.ZERO,
+            currentQuantity = BigDecimal.ZERO,
             lastPriceCents = 1_000,
             lastPriceCurrency = "EUR",
         )

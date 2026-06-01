@@ -58,4 +58,7 @@ interface FinancialProductDao {
         currency: String?,
         fetchedAtMillis: Long?,
     )
+
+    @Query("UPDATE financial_products SET currentQuantity = :quantity WHERE id = :id")
+    suspend fun updateCurrentQuantity(id: Long, quantity: java.math.BigDecimal)
 }

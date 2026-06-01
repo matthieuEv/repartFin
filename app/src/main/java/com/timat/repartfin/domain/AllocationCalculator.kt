@@ -216,7 +216,7 @@ class AllocationCalculator {
         previousQuantities: Map<Long, BigDecimal>,
         proposedQuantities: Map<Long, BigDecimal>,
     ): BigDecimal {
-        val quantity = product.initialQuantity +
+        val quantity = product.currentQuantity +
             (previousQuantities[product.id] ?: BigDecimal.ZERO) +
             (proposedQuantities[product.id] ?: BigDecimal.ZERO)
         return quantity * product.priceCents.toBigDecimal()
@@ -224,7 +224,7 @@ class AllocationCalculator {
 
 
     private fun AllocationProduct.debugSummary(): String {
-        return "$id:$name target=$targetAllocationBps initial=$initialQuantity price=$priceCents account=$accountType"
+        return "$id:$name target=$targetAllocationBps current=$currentQuantity price=$priceCents account=$accountType"
     }
 
     private fun AllocationProduct.priceCentsForCalculation(): Long {

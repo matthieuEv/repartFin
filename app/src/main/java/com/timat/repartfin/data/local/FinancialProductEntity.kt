@@ -18,7 +18,7 @@ data class FinancialProductEntity(
     val accountType: String,
     val isin: String,
     val targetAllocationBps: Int,
-    val initialQuantity: BigDecimal,
+    val currentQuantity: BigDecimal,
     val yahooSymbol: String? = null,
     val lastPriceCents: Long? = null,
     val lastPriceCurrency: String? = null,
@@ -32,7 +32,7 @@ data class FinancialProductEntity(
             id = id,
             name = name,
             targetAllocationBps = targetAllocationBps,
-            initialQuantity = initialQuantity,
+            currentQuantity = currentQuantity,
             priceCents = price,
             accountType = account,
         )

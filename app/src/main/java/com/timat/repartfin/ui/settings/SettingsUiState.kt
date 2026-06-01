@@ -18,5 +18,4 @@ data class ProductFormState(
     val accountType: AccountType = AccountType.PEA,
     val isin: String = "",
     val targetPercent: String = "",
-    val initialQuantity: String = "",
 )

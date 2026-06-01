@@ -37,13 +37,22 @@ object RealCsvImporter {
             .filter { it.isActive }
             .associateBy { ProductKey(it.isin.trim().uppercase(), it.accountType) }
         val aggregates = linkedMapOf<Long, ImportAggregate>()
+        val holdingAggregates = linkedMapOf<Long, HoldingAggregate>()
         val ignoredRows = mutableListOf<RealCsvIgnoredRow>()
+        val importableMonths = linkedSetOf<String>()
         var importedRows = 0
 
         parsed.rows.forEach { row ->
             val values = row.values
             val line = row.lineNumber
+            compatibleHolding(values, productsByKey)?.let { holding ->
+                val aggregate = holdingAggregates.getOrPut(holding.product.id) {
+                    HoldingAggregate(product = holding.product)
+                }
+                aggregate.quantity += holding.quantityDelta
+            }
             if (values.getValue("date").take(7) != month) {
+                compatibleImportMonth(values, productsByKey)?.let(importableMonths::add)
                 ignoredRows += RealCsvIgnoredRow(line, "Mois différent.")
                 return@forEach
             }
@@ -98,12 +107,23 @@ object RealCsvImporter {
                 investedAmountCents = aggregate.investedAmountCents,
             )
         }
+        val holdings = holdingAggregates.values.map { aggregate ->
+            RealCsvImportHoldingPreview(
+                productId = aggregate.product.id,
+                name = aggregate.product.name,
+                isin = aggregate.product.isin,
+                accountType = aggregate.product.accountType,
+                quantity = aggregate.quantity.coerceAtLeast(BigDecimal.ZERO),
+            )
+        }
 
         return RealCsvImportPreview(
             month = month,
+            holdings = holdings,
             purchases = purchases,
             ignoredRows = ignoredRows,
             importedRows = importedRows,
+            importableMonths = importableMonths.sortedDescending(),
         )
     }
 
@@ -155,6 +175,53 @@ object RealCsvImporter {
         return values
     }
 
+    private fun compatibleHolding(
+        values: Map<String, String>,
+        productsByKey: Map<ProductKey, FinancialProductEntity>,
+    ): HoldingDelta? {
+        if (values.getValue("category") != "TRADING") return null
+        val type = values.getValue("type")
+        if (type != "BUY" && type != "SELL") return null
+        val accountType = when (values.getValue("account_type")) {
+            "PEA" -> "PEA"
+            "DEFAULT" -> "CTO"
+            else -> return null
+        }
+        val isin = values.getValue("symbol").trim().uppercase()
+        val product = productsByKey[ProductKey(isin, accountType)] ?: return null
+        val shares = values.getValue("shares").toBigDecimalOrNull() ?: return null
+        if (shares == BigDecimal.ZERO) return null
+        val quantityDelta = when (type) {
+            "BUY" -> shares.abs()
+            "SELL" -> shares.abs().negate()
+            else -> return null
+        }
+        return HoldingDelta(product = product, quantityDelta = quantityDelta)
+    }
+
+    private fun compatibleImportMonth(
+        values: Map<String, String>,
+        productsByKey: Map<ProductKey, FinancialProductEntity>,
+    ): String? {
+        val rowMonth = values.getValue("date").take(7)
+        if (rowMonth.length != 7) return null
+        if (values.getValue("category") != "TRADING" || values.getValue("type") != "BUY") return null
+        if (values.getValue("currency") != "EUR") return null
+        val accountType = when (values.getValue("account_type")) {
+            "PEA" -> "PEA"
+            "DEFAULT" -> "CTO"
+            else -> return null
+        }
+        val isin = values.getValue("symbol").trim().uppercase()
+        if (productsByKey[ProductKey(isin, accountType)] == null) return null
+        val shares = values.getValue("shares").toBigDecimalOrNull()
+        val amount = values.getValue("amount").toBigDecimalOrNull()
+        if (shares == null || shares <= BigDecimal.ZERO || amount == null || amount >= BigDecimal.ZERO) {
+            return null
+        }
+        return rowMonth
+    }
+
     private fun BigDecimal.toCents(): Long {
         return movePointRight(2).setScale(0, RoundingMode.HALF_UP).toLong()
     }
@@ -162,6 +229,16 @@ object RealCsvImporter {
     private data class ProductKey(
         val isin: String,
         val accountType: String,
+    )
+
+    private data class HoldingDelta(
+        val product: FinancialProductEntity,
+        val quantityDelta: BigDecimal,
+    )
+
+    private data class HoldingAggregate(
+        val product: FinancialProductEntity,
+        var quantity: BigDecimal = BigDecimal.ZERO,
     )
 
     private data class ImportAggregate(
@@ -206,9 +283,11 @@ object RealCsvImporter {
 
 data class RealCsvImportPreview(
     val month: String,
+    val holdings: List<RealCsvImportHoldingPreview> = emptyList(),
     val purchases: List<RealCsvImportPurchasePreview>,
     val ignoredRows: List<RealCsvIgnoredRow>,
     val importedRows: Int = purchases.size,
+    val importableMonths: List<String> = emptyList(),
 ) {
     val importedCount: Int
         get() = importedRows
@@ -227,7 +306,19 @@ data class RealCsvImportPreview(
             )
         }
     }
+
+    fun toCurrentQuantities(): Map<Long, BigDecimal> {
+        return holdings.associate { holding -> holding.productId to holding.quantity }
+    }
 }
+
+data class RealCsvImportHoldingPreview(
+    val productId: Long,
+    val name: String,
+    val isin: String,
+    val accountType: String,
+    val quantity: BigDecimal,
+)
 
 data class RealCsvImportPurchasePreview(
     val productId: Long,

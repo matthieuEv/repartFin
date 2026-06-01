@@ -19,7 +19,7 @@ class CsvExporterTest {
                     accountType = "PEA",
                     isin = "FR001400U5Q4",
                     targetAllocationBps = 6_000,
-                    initialQuantity = 2.toBigDecimal(),
+                    currentQuantity = 2.toBigDecimal(),
                     yahooSymbol = "WPEA.PA",
                     lastPriceCents = 582,
                     lastPriceCurrency = "EUR",
@@ -50,7 +50,7 @@ class CsvExporterTest {
         val lines = csv.trim().lines()
         assertEquals(4, lines.size)
         assertEquals(
-            "section;id;month;productId;name;accountType;isin;targetAllocationBps;initialQuantity;" +
+            "section;id;month;productId;name;accountType;isin;targetAllocationBps;currentQuantity;" +
                 "yahooSymbol;lastPriceCents;lastPriceCurrency;lastPriceFetchedAtMillis;isActive;" +
                 "dcaAmountCents;cashRemainingCents;isValidated;quantity;priceCents;investedAmountCents",
             lines[0],

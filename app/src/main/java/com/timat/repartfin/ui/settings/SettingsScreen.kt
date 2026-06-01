@@ -84,7 +84,6 @@ fun SettingsScreen(
         onAccountChange = viewModel::updateAccountType,
         onIsinChange = viewModel::updateIsin,
         onTargetChange = viewModel::updateTargetPercent,
-        onInitialQuantityChange = viewModel::updateInitialQuantity,
         onSave = viewModel::save,
         onCancel = viewModel::clearForm,
         onEdit = viewModel::edit,
@@ -103,7 +102,6 @@ private fun SettingsScreenContent(
     onAccountChange: (AccountType) -> Unit,
     onIsinChange: (String) -> Unit,
     onTargetChange: (String) -> Unit,
-    onInitialQuantityChange: (String) -> Unit,
     onSave: () -> Unit,
     onCancel: () -> Unit,
     onEdit: (FinancialProductEntity) -> Unit,
@@ -146,7 +144,6 @@ private fun SettingsScreenContent(
                     onAccountChange = onAccountChange,
                     onIsinChange = onIsinChange,
                     onTargetChange = onTargetChange,
-                    onInitialQuantityChange = onInitialQuantityChange,
                     onSave = onSave,
                     onCancel = onCancel,
                 )
@@ -192,7 +189,6 @@ private fun ProductForm(
     onAccountChange: (AccountType) -> Unit,
     onIsinChange: (String) -> Unit,
     onTargetChange: (String) -> Unit,
-    onInitialQuantityChange: (String) -> Unit,
     onSave: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -232,25 +228,15 @@ private fun ProductForm(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = form.targetPercent,
-                    onValueChange = onTargetChange,
-                    label = { Text("Cible") },
-                    suffix = { Text("%") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedTextField(
-                    value = form.initialQuantity,
-                    onValueChange = onInitialQuantityChange,
-                    label = { Text("Parts initiales") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            OutlinedTextField(
+                value = form.targetPercent,
+                onValueChange = onTargetChange,
+                label = { Text("Cible") },
+                suffix = { Text("%") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedButton(
                     onClick = onCancel,
@@ -294,7 +280,10 @@ private fun ProductSettingsCard(
                     label = { Text(if (product.isActive) "Actif" else "Archivé") },
                 )
             }
-            Text("Cible ${MoneyFormatter.formatBps(product.targetAllocationBps)} · Initial ${MoneyFormatter.formatQuantity(product.initialQuantity)} parts")
+            Text(
+                "Cible ${MoneyFormatter.formatBps(product.targetAllocationBps)} · " +
+                    "${MoneyFormatter.formatQuantity(product.currentQuantity)} action(s)",
+            )
             Text(
                 "Prix ${product.lastPriceCents?.let { MoneyFormatter.formatPrice(it, product.lastPriceCurrency) } ?: "indisponible"} · ${product.yahooSymbol ?: "symbole non résolu"}",
             )

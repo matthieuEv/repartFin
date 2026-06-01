@@ -12,7 +12,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.math.BigDecimal
 import kotlin.math.roundToInt
 
 class SettingsViewModel(
@@ -44,7 +43,6 @@ class SettingsViewModel(
                     accountType = product.account,
                     isin = product.isin,
                     targetPercent = (product.targetAllocationBps / 100.0).toString(),
-                    initialQuantity = product.initialQuantity.stripTrailingZeros().toPlainString(),
                 ),
                 error = null,
             )
@@ -58,19 +56,16 @@ class SettingsViewModel(
     fun updateName(value: String) = updateForm { copy(name = value) }
     fun updateIsin(value: String) = updateForm { copy(isin = value.uppercase()) }
     fun updateTargetPercent(value: String) = updateForm { copy(targetPercent = value) }
-    fun updateInitialQuantity(value: String) = updateForm { copy(initialQuantity = value) }
     fun updateAccountType(value: AccountType) = updateForm { copy(accountType = value) }
 
     fun save() {
         val form = _uiState.value.form
         val targetBps = form.targetPercent.replace(',', '.').toDoubleOrNull()
             ?.let { (it * 100).roundToInt() }
-        val initialQuantity = form.initialQuantity.replace(',', '.').toBigDecimalOrNull()
         when {
             form.name.isBlank() -> setError("Nom obligatoire.")
             form.isin.isBlank() -> setError("ISIN obligatoire.")
             targetBps == null || targetBps < 0 -> setError("Allocation cible invalide.")
-            initialQuantity == null || initialQuantity < BigDecimal.ZERO -> setError("Quantité initiale invalide.")
             else -> viewModelScope.launch {
                 val existing = _uiState.value.products.firstOrNull { it.id == form.editingProductId }
                 val normalizedIsin = form.isin.trim().uppercase()
@@ -81,7 +76,7 @@ class SettingsViewModel(
                     accountType = form.accountType.name,
                     isin = normalizedIsin,
                     targetAllocationBps = targetBps,
-                    initialQuantity = initialQuantity,
+                    currentQuantity = existing?.currentQuantity ?: java.math.BigDecimal.ZERO,
                     yahooSymbol = existing?.yahooSymbol.takeIf { canReuseExistingPrice },
                     lastPriceCents = existing?.lastPriceCents.takeIf { canReuseExistingPrice },
                     lastPriceCurrency = existing?.lastPriceCurrency.takeIf { canReuseExistingPrice },

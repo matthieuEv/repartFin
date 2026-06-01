@@ -26,7 +26,6 @@ import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -80,8 +79,6 @@ fun MainScreen(
         onValidate = viewModel::validateMonth,
         onPreviewRealCsvImport = viewModel::previewRealCsvImport,
         onRealCsvImportFailed = viewModel::realCsvImportFailed,
-        onRealCsvImportCashChange = viewModel::setRealCsvImportCashText,
-        onRealCsvImportReplaceConfirmedChange = viewModel::setRealCsvImportReplaceConfirmed,
         onCancelRealCsvImport = viewModel::cancelRealCsvImport,
         onApplyRealCsvImport = viewModel::applyRealCsvImport,
         onOpenCsvDocument = onOpenCsvDocument,
@@ -101,8 +98,6 @@ private fun MainScreenContent(
     onValidate: () -> Unit,
     onPreviewRealCsvImport: (String) -> Unit,
     onRealCsvImportFailed: (String) -> Unit,
-    onRealCsvImportCashChange: (String) -> Unit,
-    onRealCsvImportReplaceConfirmedChange: (Boolean) -> Unit,
     onCancelRealCsvImport: () -> Unit,
     onApplyRealCsvImport: () -> Unit,
     onOpenCsvDocument: ((String) -> Unit, (String) -> Unit) -> Unit,
@@ -202,8 +197,6 @@ private fun MainScreenContent(
     if (state.realCsvImportPreview != null) {
         RealCsvImportDialog(
             state = state,
-            onCashChange = onRealCsvImportCashChange,
-            onReplaceConfirmedChange = onRealCsvImportReplaceConfirmedChange,
             onDismiss = onCancelRealCsvImport,
             onConfirm = onApplyRealCsvImport,
         )
@@ -445,17 +438,11 @@ private fun SummaryActions(
 @Composable
 private fun RealCsvImportDialog(
     state: MainUiState,
-    onCashChange: (String) -> Unit,
-    onReplaceConfirmedChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: () -> Unit,
 ) {
     val preview = state.realCsvImportPreview ?: return
-    val parsedCash = MoneyFormatter.parseEuroToCents(state.realCsvImportCashText)
-    val cashIsValid = parsedCash != null && parsedCash >= 0L
-    val canConfirm = cashIsValid &&
-        preview.purchases.isNotEmpty() &&
-        (!state.isValidated || state.realCsvImportReplaceConfirmed)
+    val canConfirm = preview.holdings.isNotEmpty()
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -465,28 +452,34 @@ private fun RealCsvImportDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                OutlinedTextField(
-                    value = state.realCsvImportCashText,
-                    onValueChange = onCashChange,
-                    label = { Text("Cash restant réel") },
-                    suffix = { Text("€") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
+                Text(
+                    "Positions reconnues : ${preview.holdings.size}",
+                    style = MaterialTheme.typography.bodyMedium,
                 )
-                if (state.isValidated) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(
-                            checked = state.realCsvImportReplaceConfirmed,
-                            onCheckedChange = onReplaceConfirmedChange,
+                preview.holdings.forEach { holding ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(holding.name, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "${MoneyFormatter.formatQuantity(holding.quantity)} action(s) · ${holding.accountType}",
+                            style = MaterialTheme.typography.bodySmall,
                         )
-                        Text("Remplacer le mois déjà validé")
                     }
                 }
                 Text(
-                    "Lignes reconnues : ${preview.importedCount} · ignorées : ${preview.ignoredCount}",
+                    "Mois affiché : ${state.month.format(MonthFormatter)}",
                     style = MaterialTheme.typography.bodyMedium,
                 )
+                Text(
+                    "Achats du mois : ${preview.importedCount} · lignes ignorées : ${preview.ignoredCount}",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                if (preview.importedCount == 0 && preview.importableMonths.isNotEmpty()) {
+                    Text(
+                        "Achats compatibles trouvés pour : ${preview.importableMonths.displayMonths()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 preview.purchases.forEach { purchase ->
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(purchase.name, fontWeight = FontWeight.SemiBold)
@@ -519,7 +512,7 @@ private fun RealCsvImportDialog(
         },
         confirmButton = {
             Button(onClick = onConfirm, enabled = canConfirm) {
-                Text("Importer")
+                Text("Synchroniser")
             }
         },
         dismissButton = {
@@ -532,6 +525,16 @@ private fun RealCsvImportDialog(
 
 private fun priceText(row: MainProductRow): String {
     return row.priceCents?.let { MoneyFormatter.formatPrice(it, row.priceCurrency) } ?: "Prix indisponible"
+}
+
+private fun List<String>.displayMonths(): String {
+    val visibleMonths = take(4).joinToString()
+    val remainingCount = size - 4
+    return if (remainingCount > 0) {
+        "$visibleMonths, + $remainingCount autre(s)"
+    } else {
+        visibleMonths
+    }
 }
 
 private fun amountToCopy(row: MainProductRow): String {

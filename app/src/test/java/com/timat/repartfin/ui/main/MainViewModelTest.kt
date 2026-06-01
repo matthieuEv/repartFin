@@ -208,7 +208,7 @@ class MainViewModelTest {
     }
 
     @Test
-    fun realCsvImportPreviewsAndAppliesCurrentMonthPurchasesAndCash() = runTest {
+    fun realCsvImportSyncsCurrentQuantitiesFromWholeCsv() = runTest {
         val month = YearMonth.now()
         val repository = FakeRepository(
             initialProducts = listOf(
@@ -227,24 +227,23 @@ class MainViewModelTest {
         viewModel.previewRealCsvImport(
             """
             "date","account_type","category","type","symbol","shares","amount","currency"
-            "${month}-02","PEA","TRADING","BUY","IE0002XZSHO1","28.0000000000","-168.17","EUR"
+            "${month.minusMonths(1)}-02","PEA","TRADING","BUY","IE0002XZSHO1","28.0000000000","-168.17","EUR"
+            "${month}-02","PEA","TRADING","SELL","IE0002XZSHO1","-3.0000000000","19.50","EUR"
             "${month}-02","PEA","CASH","TRANSFER_IN","","","","EUR"
             """.trimIndent(),
         )
 
-        assertEquals(1, viewModel.uiState.value.realCsvImportPreview?.importedCount)
-        viewModel.setRealCsvImportCashText("12,34")
+        assertEquals(BigDecimal("25.0000000000"), viewModel.uiState.value.realCsvImportPreview?.holdings?.single()?.quantity)
         viewModel.applyRealCsvImport()
 
         assertEquals(month, viewModel.uiState.value.month)
-        assertEquals(30_000L, repository.validatedPlans.getValue(month.toString()).dcaAmountCents)
-        assertEquals(1_234L, repository.validatedPlans.getValue(month.toString()).cashRemainingCents)
-        assertEquals(BigDecimal("28.0000000000"), repository.savedPurchases.single().quantity)
-        assertEquals(16_817L, repository.savedPurchases.single().investedAmountCents)
+        assertTrue(repository.validatedPlans.isEmpty())
+        assertTrue(repository.savedPurchases.isEmpty())
+        assertEquals(BigDecimal("25.0000000000"), repository.currentProducts().single().currentQuantity)
     }
 
     @Test
-    fun realCsvImportRequiresConfirmationBeforeReplacingValidatedMonth() = runTest {
+    fun validationUpdatesCurrentProductQuantity() = runTest {
         val month = YearMonth.now()
         val repository = FakeRepository(
             initialProducts = listOf(
@@ -254,35 +253,15 @@ class MainViewModelTest {
                     priceCents = 1_000,
                     isin = "IE0002XZSHO1",
                     accountType = "PEA",
-                ),
+                ).copy(currentQuantity = BigDecimal("2")),
             ),
         )
-        repository.validatedPlans[month.toString()] = MonthlyPlanEntity(
-            month = month.toString(),
-            dcaAmountCents = 30_000,
-            cashRemainingCents = 500,
-            isValidated = true,
-        )
         val viewModel = MainViewModel(repository)
-        viewModel.setDcaText("300")
-        viewModel.previewRealCsvImport(
-            """
-            "date","account_type","category","type","symbol","shares","amount","currency"
-            "${month}-02","PEA","TRADING","BUY","IE0002XZSHO1","1.0000000000","-10.00","EUR"
-            """.trimIndent(),
-        )
-        viewModel.setRealCsvImportCashText("1")
+        viewModel.setDcaText("30")
 
-        viewModel.applyRealCsvImport()
+        viewModel.validateMonth()
 
-        assertTrue(repository.savedPurchases.isEmpty())
-        assertNotNull(viewModel.uiState.value.error)
-
-        viewModel.setRealCsvImportReplaceConfirmed(true)
-        viewModel.applyRealCsvImport()
-
-        assertEquals(BigDecimal("1.0000000000"), repository.savedPurchases.single().quantity)
-        assertEquals(100L, repository.validatedPlans.getValue(month.toString()).cashRemainingCents)
+        assertEquals(BigDecimal("5"), repository.currentProducts().single().currentQuantity.stripTrailingZeros())
     }
 
     private fun product(
@@ -299,7 +278,7 @@ class MainViewModelTest {
             accountType = accountType,
             isin = isin,
             targetAllocationBps = targetBps,
-            initialQuantity = BigDecimal.ZERO,
+            currentQuantity = BigDecimal.ZERO,
             lastPriceCents = priceCents,
             lastPriceCurrency = currency,
         )
@@ -320,6 +299,7 @@ private class FakeRepository(
     val validatedPlans = mutableMapOf<String, MonthlyPlanEntity>()
     val savedPurchases = mutableListOf<MonthlyPurchaseEntity>()
     val refreshRequests = mutableListOf<Long>()
+    fun currentProducts(): List<FinancialProductEntity> = productsFlow.value
 
     override fun observeAllProducts(): Flow<List<FinancialProductEntity>> = productsFlow
 
@@ -360,6 +340,12 @@ private class FakeRepository(
 
     override suspend fun exportCsv(): String = "section;id\n"
 
+    override suspend fun syncCurrentQuantities(quantitiesByProductId: Map<Long, BigDecimal>) {
+        productsFlow.value = productsFlow.value.map { product ->
+            quantitiesByProductId[product.id]?.let { product.copy(currentQuantity = it) } ?: product
+        }
+    }
+
     override suspend fun refreshPrice(product: FinancialProductEntity): PriceQuote {
         refreshRequests.add(product.id)
         productsFlow.value = productsFlow.value.map {
@@ -391,5 +377,14 @@ private class FakeRepository(
         )
         savedPurchases.clear()
         savedPurchases.addAll(purchases)
+        val quantitiesByProductId = purchases
+            .groupBy { it.productId }
+            .mapValues { (_, productPurchases) ->
+                productPurchases.fold(BigDecimal.ZERO) { total, purchase -> total + purchase.quantity }
+            }
+        productsFlow.value = productsFlow.value.map { product ->
+            val addedQuantity = quantitiesByProductId[product.id] ?: BigDecimal.ZERO
+            product.copy(currentQuantity = product.currentQuantity + addedQuantity)
+        }
     }
 }

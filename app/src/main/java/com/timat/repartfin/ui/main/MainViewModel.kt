@@ -81,8 +81,6 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 realCsvImportPreview = preview,
-                realCsvImportCashText = "",
-                realCsvImportReplaceConfirmed = false,
                 error = null,
             )
         }
@@ -92,20 +90,10 @@ class MainViewModel(
         _uiState.update { it.copy(error = message) }
     }
 
-    fun setRealCsvImportCashText(value: String) {
-        _uiState.update { it.copy(realCsvImportCashText = value, error = null) }
-    }
-
-    fun setRealCsvImportReplaceConfirmed(value: Boolean) {
-        _uiState.update { it.copy(realCsvImportReplaceConfirmed = value, error = null) }
-    }
-
     fun cancelRealCsvImport() {
         _uiState.update {
             it.copy(
                 realCsvImportPreview = null,
-                realCsvImportCashText = "",
-                realCsvImportReplaceConfirmed = false,
             )
         }
     }
@@ -113,40 +101,21 @@ class MainViewModel(
     fun applyRealCsvImport() {
         val state = _uiState.value
         val preview = state.realCsvImportPreview ?: return
-        val dcaCents = MoneyFormatter.parseEuroToCents(state.dcaText) ?: run {
-            _uiState.update { it.copy(error = "Montant DCA invalide.") }
-            return
-        }
-        val realCashCents = MoneyFormatter.parseEuroToCents(state.realCsvImportCashText) ?: run {
-            _uiState.update { it.copy(error = "Cash restant réel invalide.") }
-            return
-        }
-        if (realCashCents < 0L) {
-            _uiState.update { it.copy(error = "Cash restant réel invalide.") }
-            return
-        }
-        if (preview.purchases.isEmpty()) {
-            _uiState.update { it.copy(error = "Aucune ligne d'achat reconnue dans ce CSV.") }
-            return
-        }
-        if (state.isValidated && !state.realCsvImportReplaceConfirmed) {
-            _uiState.update { it.copy(error = "Confirmez le remplacement du mois déjà validé.") }
+        val currentQuantities = preview.toCurrentQuantities()
+        if (currentQuantities.isEmpty()) {
+            _uiState.update { it.copy(error = "Aucune position reconnue pour les lignes suivies.") }
             return
         }
 
         viewModelScope.launch {
-            repository.validateMonth(
-                month = state.month.toString(),
-                dcaAmountCents = dcaCents,
-                cashRemainingCents = realCashCents,
-                purchases = preview.toMonthlyPurchases(),
-            )
+            repository.syncCurrentQuantities(currentQuantities)
+            products = products.map { product ->
+                currentQuantities[product.id]?.let { product.copy(currentQuantity = it) } ?: product
+            }
             _uiState.update {
                 it.copy(
                     realCsvImportPreview = null,
-                    realCsvImportCashText = "",
-                    realCsvImportReplaceConfirmed = false,
-                    snackbarMessage = "CSV réel importé.",
+                    snackbarMessage = "Positions CSV importées.",
                 )
             }
             reloadMonth(state.month, keepDcaText = true)
@@ -271,7 +240,6 @@ class MainViewModel(
         }
 
         val availableBudgetCents = dcaCents + sourceState.previousCashCents
-        val previousPurchases = repository.getValidatedPurchasesBefore(sourceState.month.toString())
         val invalidPriceProduct = sourceProducts.firstOrNull {
             it.lastPriceCents == null || it.lastPriceCurrency != "EUR"
         }
@@ -291,7 +259,7 @@ class MainViewModel(
 
         val result = calculator.calculate(
             products = sourceProducts.mapNotNull { it.toAllocationProduct() },
-            validatedPurchases = previousPurchases,
+            validatedPurchases = emptyList(),
             monthlyDcaCents = availableBudgetCents,
         )
         when (result) {

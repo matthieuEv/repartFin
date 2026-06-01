@@ -25,7 +25,7 @@ data class AllocationProduct(
     val id: Long,
     val name: String,
     val targetAllocationBps: Int,
-    val initialQuantity: BigDecimal,
+    val currentQuantity: BigDecimal,
     val priceCents: Long,
     val accountType: AccountType = AccountType.CTO,
 )

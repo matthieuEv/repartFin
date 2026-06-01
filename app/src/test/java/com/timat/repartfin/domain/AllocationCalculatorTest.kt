@@ -25,8 +25,8 @@ class AllocationCalculatorTest {
     fun underWeightedProductGetsPriorityAcrossHistoricPurchases() {
         val result = calculator.calculate(
             products = listOf(
-                product(id = 1, targetBps = 5_000, initialQuantity = 10, priceCents = 1_000),
-                product(id = 2, targetBps = 5_000, initialQuantity = 0, priceCents = 1_000),
+                product(id = 1, targetBps = 5_000, currentQuantity = 10, priceCents = 1_000),
+                product(id = 2, targetBps = 5_000, currentQuantity = 0, priceCents = 1_000),
             ),
             validatedPurchases = listOf(ValidatedPurchase(productId = 1, quantity = 5.bd())),
             monthlyDcaCents = 3_000,
@@ -41,8 +41,8 @@ class AllocationCalculatorTest {
     fun historicPurchasesAreIncludedInEstimatedAllocation() {
         val result = calculator.calculate(
             products = listOf(
-                product(id = 1, targetBps = 5_000, initialQuantity = 1, priceCents = 1_000),
-                product(id = 2, targetBps = 5_000, initialQuantity = 1, priceCents = 1_000),
+                product(id = 1, targetBps = 5_000, currentQuantity = 1, priceCents = 1_000),
+                product(id = 2, targetBps = 5_000, currentQuantity = 1, priceCents = 1_000),
             ),
             validatedPurchases = listOf(ValidatedPurchase(productId = 1, quantity = 2.bd())),
             monthlyDcaCents = 0,
@@ -324,11 +324,11 @@ class AllocationCalculatorTest {
 
     private fun exampleProducts(prices: Map<Long, Long>): List<AllocationProduct> {
         return listOf(
-            AllocationProduct(1L, "EXEMPLE", 6_000, initialQuantity = BigDecimal.ZERO, priceCents = prices.getValue(1L)),
-            AllocationProduct(2L, "EXEMPLE_1", 1_000, initialQuantity = BigDecimal.ZERO, priceCents = prices.getValue(2L)),
-            AllocationProduct(3L, "EXEMPLE_2", 1_000, initialQuantity = BigDecimal.ZERO, priceCents = prices.getValue(3L)),
-            AllocationProduct(4L, "EXEMPLE_3", 1_000, initialQuantity = BigDecimal.ZERO, priceCents = prices.getValue(4L)),
-            AllocationProduct(5L, "EXEMPLE_4", 1_000, initialQuantity = BigDecimal.ZERO, priceCents = prices.getValue(5L)),
+            AllocationProduct(1L, "EXEMPLE", 6_000, currentQuantity = BigDecimal.ZERO, priceCents = prices.getValue(1L)),
+            AllocationProduct(2L, "EXEMPLE_1", 1_000, currentQuantity = BigDecimal.ZERO, priceCents = prices.getValue(2L)),
+            AllocationProduct(3L, "EXEMPLE_2", 1_000, currentQuantity = BigDecimal.ZERO, priceCents = prices.getValue(3L)),
+            AllocationProduct(4L, "EXEMPLE_3", 1_000, currentQuantity = BigDecimal.ZERO, priceCents = prices.getValue(4L)),
+            AllocationProduct(5L, "EXEMPLE_4", 1_000, currentQuantity = BigDecimal.ZERO, priceCents = prices.getValue(5L)),
         )
     }
 
@@ -354,7 +354,7 @@ class AllocationCalculatorTest {
     private fun product(
         id: Long,
         targetBps: Int,
-        initialQuantity: Long = 0,
+        currentQuantity: Long = 0,
         priceCents: Long,
         accountType: AccountType = AccountType.CTO,
     ): AllocationProduct {
@@ -362,7 +362,7 @@ class AllocationCalculatorTest {
             id = id,
             name = "Product $id",
             targetAllocationBps = targetBps,
-            initialQuantity = initialQuantity.bd(),
+            currentQuantity = currentQuantity.bd(),
             priceCents = priceCents,
             accountType = accountType,
         )

@@ -31,13 +31,13 @@ It helps decide what to buy each month based on a monthly DCA amount, leftover c
 ## How To Use
 
 1. Open the settings screen.
-2. Add the products you want to track with their name, ISIN, account, initial number of shares, and target allocation.
+2. Add the products you want to track with their name, ISIN, account, and target allocation.
 3. Make sure the total target allocation is `100%`.
 4. Go back to the main screen.
 5. Enter the monthly DCA amount.
 6. Review the proposed purchases for the month.
 7. Tap a row to quickly copy the ISIN, name, or price to enter.
-8. Validate the month after making the purchases, or import an actual CSV file if the executed purchases are different.
+8. Validate the month after making the purchases, or import a full account CSV to synchronize the current number of shares.
 
 ## Internet Access
 

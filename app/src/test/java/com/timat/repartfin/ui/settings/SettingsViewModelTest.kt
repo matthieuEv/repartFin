@@ -32,11 +32,11 @@ class SettingsViewModelTest {
         viewModel.updateName("ETF Monde")
         viewModel.updateIsin("fr0013412020")
         viewModel.updateTargetPercent("100")
-        viewModel.updateInitialQuantity("0")
         viewModel.save()
         advanceUntilIdle()
 
         assertEquals(listOf(1L), repository.refreshRequests)
+        assertEquals(BigDecimal.ZERO, repository.products.value.single().currentQuantity)
         assertEquals(12_345L, repository.products.value.single().lastPriceCents)
         assertEquals("EUR", repository.products.value.single().lastPriceCurrency)
         assertNull(viewModel.uiState.value.error)
@@ -75,7 +75,7 @@ class SettingsViewModelTest {
             accountType = "PEA",
             isin = isin,
             targetAllocationBps = 10_000,
-            initialQuantity = BigDecimal.ZERO,
+            currentQuantity = BigDecimal.ZERO,
             yahooSymbol = symbol,
             lastPriceCents = priceCents,
             lastPriceCurrency = "EUR",
@@ -136,6 +136,7 @@ private class FakeSettingsRepository(
     override suspend fun getValidatedPurchasesBefore(month: String): List<ValidatedPurchase> = emptyList()
     override suspend fun removeProduct(product: FinancialProductEntity) = Unit
     override suspend fun exportCsv(): String = ""
+    override suspend fun syncCurrentQuantities(quantitiesByProductId: Map<Long, BigDecimal>) = Unit
     override suspend fun validateMonth(
         month: String,
         dcaAmountCents: Long,

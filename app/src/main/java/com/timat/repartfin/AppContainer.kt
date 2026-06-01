@@ -26,7 +26,7 @@ class AppContainer(context: Context) {
         context.applicationContext,
         AppDatabase::class.java,
         "repartfin.db",
-    ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
+    ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
 
     private val okHttpClient = OkHttpClient.Builder()
         .addInterceptor(
@@ -125,6 +125,109 @@ class AppContainer(context: Context) {
                         id, month, productId, quantity, priceCents, investedAmountCents
                     )
                     SELECT id, month, productId, CAST(quantity AS TEXT), priceCents, investedAmountCents
+                    FROM monthly_purchases
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE monthly_purchases")
+                db.execSQL("DROP TABLE financial_products")
+                db.execSQL("ALTER TABLE financial_products_new RENAME TO financial_products")
+                db.execSQL("CREATE UNIQUE INDEX index_financial_products_isin ON financial_products(isin)")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE monthly_purchases_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        month TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        quantity TEXT NOT NULL,
+                        priceCents INTEGER NOT NULL,
+                        investedAmountCents INTEGER NOT NULL,
+                        FOREIGN KEY(productId) REFERENCES financial_products(id) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO monthly_purchases_new (
+                        id, month, productId, quantity, priceCents, investedAmountCents
+                    )
+                    SELECT id, month, productId, quantity, priceCents, investedAmountCents
+                    FROM monthly_purchases_tmp
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE monthly_purchases_tmp")
+                db.execSQL("ALTER TABLE monthly_purchases_new RENAME TO monthly_purchases")
+                db.execSQL("CREATE INDEX index_monthly_purchases_month ON monthly_purchases(month)")
+                db.execSQL("CREATE INDEX index_monthly_purchases_productId ON monthly_purchases(productId)")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE financial_products_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        name TEXT NOT NULL,
+                        accountType TEXT NOT NULL,
+                        isin TEXT NOT NULL,
+                        targetAllocationBps INTEGER NOT NULL,
+                        currentQuantity TEXT NOT NULL,
+                        yahooSymbol TEXT,
+                        lastPriceCents INTEGER,
+                        lastPriceCurrency TEXT,
+                        lastPriceFetchedAtMillis INTEGER,
+                        isActive INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO financial_products_new (
+                        id, name, accountType, isin, targetAllocationBps, currentQuantity,
+                        yahooSymbol, lastPriceCents, lastPriceCurrency, lastPriceFetchedAtMillis, isActive
+                    )
+                    SELECT
+                        product.id,
+                        product.name,
+                        product.accountType,
+                        product.isin,
+                        product.targetAllocationBps,
+                        CAST(
+                            CAST(product.initialQuantity AS REAL) +
+                            COALESCE((
+                                SELECT SUM(CAST(purchase.quantity AS REAL))
+                                FROM monthly_purchases purchase
+                                WHERE purchase.productId = product.id
+                            ), 0)
+                            AS TEXT
+                        ),
+                        product.yahooSymbol,
+                        product.lastPriceCents,
+                        product.lastPriceCurrency,
+                        product.lastPriceFetchedAtMillis,
+                        product.isActive
+                    FROM financial_products product
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE monthly_purchases_tmp (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        month TEXT NOT NULL,
+                        productId INTEGER NOT NULL,
+                        quantity TEXT NOT NULL,
+                        priceCents INTEGER NOT NULL,
+                        investedAmountCents INTEGER NOT NULL
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO monthly_purchases_tmp (
+                        id, month, productId, quantity, priceCents, investedAmountCents
+                    )
+                    SELECT id, month, productId, quantity, priceCents, investedAmountCents
                     FROM monthly_purchases
                     """.trimIndent(),
                 )

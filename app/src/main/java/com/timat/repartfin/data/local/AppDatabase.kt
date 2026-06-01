@@ -10,7 +10,7 @@ import androidx.room.TypeConverters
         MonthlyPlanEntity::class,
         MonthlyPurchaseEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 @TypeConverters(BigDecimalConverters::class)

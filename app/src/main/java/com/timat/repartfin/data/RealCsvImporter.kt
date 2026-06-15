@@ -107,14 +107,24 @@ object RealCsvImporter {
                 investedAmountCents = aggregate.investedAmountCents,
             )
         }
-        val holdings = holdingAggregates.values.map { aggregate ->
-            RealCsvImportHoldingPreview(
-                productId = aggregate.product.id,
-                name = aggregate.product.name,
-                isin = aggregate.product.isin,
-                accountType = aggregate.product.accountType,
-                quantity = aggregate.quantity.coerceAtLeast(BigDecimal.ZERO),
-            )
+        val holdings = if (holdingAggregates.isEmpty()) {
+            emptyList()
+        } else {
+            products
+                .filter { it.isActive }
+                .map { product ->
+                    val quantity = holdingAggregates[product.id]
+                        ?.quantity
+                        ?.coerceAtLeast(BigDecimal.ZERO)
+                        ?: BigDecimal.ZERO
+                    RealCsvImportHoldingPreview(
+                        productId = product.id,
+                        name = product.name,
+                        isin = product.isin,
+                        accountType = product.accountType,
+                        quantity = quantity,
+                    )
+                }
         }
 
         return RealCsvImportPreview(

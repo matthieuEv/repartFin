@@ -137,6 +137,27 @@ class RealCsvImporterTest {
     }
 
     @Test
+    fun previewResetsTrackedProductsMissingFromRecognizedHoldingsToZero() {
+        val csv = """
+            "date","account_type","category","type","symbol","shares","amount","currency"
+            "2026-01-02","PEA","TRADING","BUY","IE0002XZSHO1","28.0000000000","-168.17","EUR"
+        """.trimIndent()
+
+        val preview = RealCsvImporter.preview(
+            csv = csv,
+            month = "2026-01",
+            products = listOf(
+                product(id = 1, isin = "IE0002XZSHO1", accountType = "PEA", name = "World PEA"),
+                product(id = 2, isin = "US02079K3059", accountType = "CTO", name = "Alphabet"),
+            ),
+        )
+
+        assertEquals(2, preview.holdings.size)
+        assertEquals(BigDecimal("28.0000000000"), preview.holdings.first { it.productId == 1L }.quantity)
+        assertEquals(BigDecimal.ZERO, preview.holdings.first { it.productId == 2L }.quantity)
+    }
+
+    @Test
     fun importedCsvShowsAllocationDriftAfterSixTwelveAndTwentyFourMonthsOfHistory() {
         listOf(6, 12, 24).forEach { monthsOfHistory ->
             val products = listOf(

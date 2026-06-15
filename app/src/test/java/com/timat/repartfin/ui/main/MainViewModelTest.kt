@@ -243,6 +243,45 @@ class MainViewModelTest {
     }
 
     @Test
+    fun realCsvImportResetsTrackedProductsMissingFromCsvToZero() = runTest {
+        val month = YearMonth.now()
+        val repository = FakeRepository(
+            initialProducts = listOf(
+                product(
+                    id = 1,
+                    targetBps = 5_000,
+                    priceCents = 1_000,
+                    isin = "IE0002XZSHO1",
+                    accountType = "PEA",
+                ).copy(currentQuantity = BigDecimal("10")),
+                product(
+                    id = 2,
+                    targetBps = 5_000,
+                    priceCents = 1_000,
+                    isin = "US02079K3059",
+                    accountType = "CTO",
+                ).copy(currentQuantity = BigDecimal("4")),
+            ),
+        )
+        val viewModel = MainViewModel(repository)
+        viewModel.setDcaText("300")
+
+        viewModel.previewRealCsvImport(
+            """
+            "date","account_type","category","type","symbol","shares","amount","currency"
+            "${month}-02","PEA","TRADING","BUY","IE0002XZSHO1","28.0000000000","-168.17","EUR"
+            """.trimIndent(),
+        )
+
+        assertEquals(BigDecimal.ZERO, viewModel.uiState.value.realCsvImportPreview?.holdings?.first { it.productId == 2L }?.quantity)
+        viewModel.applyRealCsvImport()
+
+        val products = repository.currentProducts().associateBy { it.id }
+        assertEquals(BigDecimal("28.0000000000"), products.getValue(1L).currentQuantity)
+        assertEquals(BigDecimal.ZERO, products.getValue(2L).currentQuantity)
+    }
+
+    @Test
     fun validationUpdatesCurrentProductQuantity() = runTest {
         val month = YearMonth.now()
         val repository = FakeRepository(

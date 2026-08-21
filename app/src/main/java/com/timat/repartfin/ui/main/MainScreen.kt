@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.outlined.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -75,6 +77,7 @@ fun MainScreen(
         onPreviousMonth = viewModel::previousMonth,
         onNextMonth = viewModel::nextMonth,
         onDcaChange = viewModel::setDcaText,
+        onSafetyMarginChange = viewModel::setSafetyMarginText,
         onRefreshPrices = viewModel::refreshPrices,
         onValidate = viewModel::validateMonth,
         onPreviewRealCsvImport = viewModel::previewRealCsvImport,
@@ -94,6 +97,7 @@ private fun MainScreenContent(
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onDcaChange: (String) -> Unit,
+    onSafetyMarginChange: (String) -> Unit,
     onRefreshPrices: () -> Unit,
     onValidate: () -> Unit,
     onPreviewRealCsvImport: (String) -> Unit,
@@ -133,7 +137,14 @@ private fun MainScreenContent(
                 title = { Text("Répartition financière") },
                 actions = {
                     IconButton(onClick = onRefreshPrices, enabled = !state.isRefreshingPrices) {
-                        Icon(Icons.Outlined.Refresh, contentDescription = "Rafraîchir les prix")
+                        if (state.isRefreshingPrices) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else {
+                            Icon(Icons.Outlined.Refresh, contentDescription = "Rafraîchir les prix")
+                        }
                     }
                     IconButton(onClick = onOpenSettings) {
                         Icon(Icons.Outlined.Settings, contentDescription = "Paramètres")
@@ -157,6 +168,7 @@ private fun MainScreenContent(
                     onPreviousMonth = onPreviousMonth,
                     onNextMonth = onNextMonth,
                     onDcaChange = onDcaChange,
+                    onSafetyMarginChange = onSafetyMarginChange,
                 )
             }
             if (state.error != null) {
@@ -217,6 +229,7 @@ private fun MonthAndBudgetCard(
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onDcaChange: (String) -> Unit,
+    onSafetyMarginChange: (String) -> Unit,
 ) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(
@@ -248,6 +261,16 @@ private fun MonthAndBudgetCard(
                 label = { Text("DCA mensuel") },
                 suffix = { Text("€") },
                 singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedTextField(
+                value = state.safetyMarginText,
+                onValueChange = onSafetyMarginChange,
+                label = { Text("Marge de sécurité sur les prix") },
+                suffix = { Text("%") },
+                supportingText = { Text("Réserve une hausse de prix avant l'achat.") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
@@ -288,6 +311,14 @@ private fun ProductAllocationCard(
                     Text("${row.accountType} · ${row.isin}", style = MaterialTheme.typography.bodySmall)
                 }
                 Text(priceText(row), style = MaterialTheme.typography.bodySmall)
+            }
+
+            if (row.calculationPriceCents != null && row.calculationPriceCents != row.priceCents) {
+                Text(
+                    "Prix retenu avec marge : ${MoneyFormatter.formatPrice(row.calculationPriceCents, row.priceCurrency)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
 
             HorizontalDivider()
@@ -427,7 +458,10 @@ private fun SummaryActions(
         }
         Button(
             onClick = onValidate,
-            enabled = state.rows.isNotEmpty() && state.calculationError == null,
+            enabled = state.rows.isNotEmpty() &&
+                state.calculationError == null &&
+                state.error == null &&
+                !state.isRefreshingPrices,
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text("Valider le mois")

@@ -8,6 +8,7 @@ import java.time.YearMonth
 data class MainUiState(
     val month: YearMonth = YearMonth.now(),
     val dcaText: String = "",
+    val safetyMarginText: String = "2",
     val rows: List<MainProductRow> = emptyList(),
     val previousCashCents: Long = 0L,
     val availableBudgetCents: Long = 0L,

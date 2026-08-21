@@ -2,6 +2,7 @@ package com.timat.repartfin.domain
 
 import com.timat.repartfin.BuildConfig
 import java.math.BigDecimal
+import java.math.RoundingMode
 import kotlin.math.roundToInt
 
 class AllocationCalculator {
@@ -10,6 +11,7 @@ class AllocationCalculator {
         validatedPurchases: List<ValidatedPurchase>,
         monthlyDcaCents: Long,
         quantityOverrides: Map<Long, BigDecimal> = emptyMap(),
+        safetyMarginBps: Int = 0,
     ): AllocationCalculationResult {
         debug("start dca=$monthlyDcaCents products=${products.joinToString { it.debugSummary() }} validated=${validatedPurchases.joinToString()}")
         if (products.isEmpty()) {
@@ -24,8 +26,14 @@ class AllocationCalculator {
                 "La somme des allocations cible doit être égale à 100 %.",
             )
         }
+        if (safetyMarginBps !in 0..FULL_ALLOCATION_BPS) {
+            return AllocationCalculationResult.Error(
+                AllocationError.InvalidSafetyMargin,
+                "La marge de sécurité doit être comprise entre 0 et 100 %.",
+            )
+        }
         val calculationProducts = products.map { product ->
-            product.copy(priceCents = product.priceCentsForCalculation())
+            product.copy(priceCents = product.priceCentsForCalculation(safetyMarginBps))
         }
 
         if (calculationProducts.any { it.priceCents <= 0L }) {
@@ -227,9 +235,13 @@ class AllocationCalculator {
         return "$id:$name target=$targetAllocationBps current=$currentQuantity price=$priceCents account=$accountType"
     }
 
-    private fun AllocationProduct.priceCentsForCalculation(): Long {
-        if (accountType != AccountType.PEA) return priceCents
-        return (((priceCents + 99L) / 100L).coerceAtLeast(1L)) * 100L
+    private fun AllocationProduct.priceCentsForCalculation(safetyMarginBps: Int): Long {
+        val bufferedPriceCents = priceCents.toBigDecimal()
+            .multiply((FULL_ALLOCATION_BPS + safetyMarginBps).toBigDecimal())
+            .divide(FULL_ALLOCATION_BPS.toBigDecimal(), 0, RoundingMode.CEILING)
+            .longValueExact()
+        if (accountType != AccountType.PEA) return bufferedPriceCents
+        return (((bufferedPriceCents + 99L) / 100L).coerceAtLeast(1L)) * 100L
     }
 
     private fun Map<Long, BigDecimal>.debugQuantities(): String {

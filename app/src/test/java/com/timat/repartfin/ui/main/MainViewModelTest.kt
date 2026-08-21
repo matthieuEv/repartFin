@@ -58,7 +58,7 @@ class MainViewModelTest {
             isValidated = true,
         )
 
-        val viewModel = MainViewModel(repository)
+        val viewModel = MainViewModel(repository, initialSafetyMarginPercent = "0")
 
         assertEquals(YearMonth.parse(latestMonth), viewModel.uiState.value.month)
         assertEquals("300,00", viewModel.uiState.value.dcaText)
@@ -72,7 +72,7 @@ class MainViewModelTest {
                 product(id = 1, targetBps = 10_000, priceCents = 1_000),
             ),
         )
-        val viewModel = MainViewModel(repository)
+        val viewModel = MainViewModel(repository, initialSafetyMarginPercent = "0")
         viewModel.setDcaText("10")
 
         val validatedMonth = viewModel.uiState.value.month
@@ -98,7 +98,7 @@ class MainViewModelTest {
                 state = PriceState.Fresh,
             ),
         )
-        val viewModel = MainViewModel(repository)
+        val viewModel = MainViewModel(repository, initialSafetyMarginPercent = "0")
         viewModel.setDcaText("32")
 
         assertEquals(1_600L, viewModel.uiState.value.rows.single().calculationPriceCents)
@@ -127,7 +127,7 @@ class MainViewModelTest {
                 state = PriceState.Cached,
             ),
         )
-        val viewModel = MainViewModel(repository)
+        val viewModel = MainViewModel(repository, initialSafetyMarginPercent = "0")
         viewModel.setDcaText("10")
 
         viewModel.refreshPrices()
@@ -160,6 +160,48 @@ class MainViewModelTest {
     }
 
     @Test
+    fun safetyMarginUsesAHigherPriceToKeepCashForAMarketRise() = runTest {
+        val viewModel = MainViewModel(
+            FakeRepository(
+                initialProducts = listOf(
+                    product(id = 1, targetBps = 10_000, priceCents = 1_000),
+                ),
+            ),
+        )
+        viewModel.setDcaText("21")
+
+        val row = viewModel.uiState.value.rows.single()
+        assertEquals(1_100L, row.calculationPriceCents)
+        assertEquals(BigDecimal.ONE, row.proposedQuantity)
+        assertEquals(1_000L, viewModel.uiState.value.cashRemainingCents)
+    }
+
+    @Test
+    fun cachedRefreshDoesNotClaimThatThePriceWasUpdated() = runTest {
+        val viewModel = MainViewModel(
+            FakeRepository(
+                initialProducts = listOf(
+                    product(id = 1, targetBps = 10_000, priceCents = 1_000),
+                ),
+                refreshQuote = PriceQuote(
+                    priceCents = 1_000,
+                    currency = "EUR",
+                    symbol = "ABC.PA",
+                    fetchedAtMillis = 1L,
+                    state = PriceState.Cached,
+                ),
+            ),
+        )
+
+        viewModel.refreshPrices()
+
+        assertEquals(
+            "Aucun prix récent obtenu ; prix enregistrés conservés.",
+            viewModel.uiState.value.snackbarMessage,
+        )
+    }
+
+    @Test
     fun carryoverCashIsIncludedInAvailableBudget() = runTest {
         val repository = FakeRepository(
             initialProducts = listOf(
@@ -174,7 +216,7 @@ class MainViewModelTest {
             isValidated = true,
         )
 
-        val viewModel = MainViewModel(repository)
+        val viewModel = MainViewModel(repository, initialSafetyMarginPercent = "0")
         viewModel.nextMonth()
         viewModel.setDcaText("10")
 
@@ -295,7 +337,7 @@ class MainViewModelTest {
                 ).copy(currentQuantity = BigDecimal("2")),
             ),
         )
-        val viewModel = MainViewModel(repository)
+        val viewModel = MainViewModel(repository, initialSafetyMarginPercent = "0")
         viewModel.setDcaText("30")
 
         viewModel.validateMonth()

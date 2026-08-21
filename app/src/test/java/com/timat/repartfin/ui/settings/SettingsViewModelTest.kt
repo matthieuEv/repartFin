@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -63,6 +64,29 @@ class SettingsViewModelTest {
         assertEquals(listOf(7L), repository.refreshRequests)
     }
 
+    @Test
+    fun saveKeepsThePriceWarningVisible() = runTest {
+        val repository = FakeSettingsRepository(
+            refreshQuote = PriceQuote(
+                priceCents = null,
+                currency = "EUR",
+                symbol = null,
+                fetchedAtMillis = null,
+                state = PriceState.Unavailable,
+            ),
+        )
+        val viewModel = SettingsViewModel(repository)
+
+        viewModel.updateName("ETF introuvable")
+        viewModel.updateIsin("FR0000000001")
+        viewModel.updateTargetPercent("100")
+        viewModel.save()
+        advanceUntilIdle()
+
+        assertNotNull(viewModel.uiState.value.error)
+        assertEquals(ProductFormState(), viewModel.uiState.value.form)
+    }
+
     private fun product(
         id: Long,
         isin: String,
@@ -86,6 +110,13 @@ class SettingsViewModelTest {
 
 private class FakeSettingsRepository(
     initialProducts: List<FinancialProductEntity> = emptyList(),
+    private val refreshQuote: PriceQuote = PriceQuote(
+        priceCents = 12_345L,
+        currency = "EUR",
+        symbol = "AUTO.PA",
+        fetchedAtMillis = 2L,
+        state = PriceState.Fresh,
+    ),
 ) : FinanceRepositoryContract {
     val products = MutableStateFlow(initialProducts)
     val savedProducts = mutableListOf<FinancialProductEntity>()
@@ -107,13 +138,7 @@ private class FakeSettingsRepository(
 
     override suspend fun refreshPrice(product: FinancialProductEntity): PriceQuote {
         refreshRequests += product.id
-        val quote = PriceQuote(
-            priceCents = 12_345L,
-            currency = "EUR",
-            symbol = "AUTO.PA",
-            fetchedAtMillis = 2L,
-            state = PriceState.Fresh,
-        )
+        val quote = refreshQuote
         products.value = products.value.map {
             if (it.id == product.id) {
                 it.copy(

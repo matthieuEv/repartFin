@@ -62,6 +62,7 @@ enum class AllocationError {
     NoActiveProduct,
     InvalidTargetSum,
     InvalidPrice,
+    InvalidSafetyMargin,
     InvalidOverride,
     OverrideExceedsBudget,
 }

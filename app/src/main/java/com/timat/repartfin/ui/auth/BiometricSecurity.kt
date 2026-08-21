@@ -62,9 +62,6 @@ class AndroidBiometricSecurity : BiometricSecurity {
                     onError(mapPromptError(errorCode))
                 }
 
-                override fun onAuthenticationFailed() {
-                    onError(AuthErrorCode.AUTH_FAILED)
-                }
             },
         )
         prompt.authenticate(promptInfo)

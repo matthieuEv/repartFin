@@ -138,6 +138,28 @@ class AllocationCalculatorTest {
     }
 
     @Test
+    fun safetyMarginRoundsTheReservedUnitPriceUp() {
+        val result = calculator.calculate(
+            products = listOf(
+                product(
+                    id = 1,
+                    targetBps = 10_000,
+                    priceCents = 1_000,
+                    accountType = AccountType.CTO,
+                ),
+            ),
+            validatedPurchases = emptyList(),
+            monthlyDcaCents = 2_000,
+            safetyMarginBps = 200,
+        )
+
+        val success = result as AllocationCalculationResult.Success
+        assertEquals(1_020L, success.lines.single().priceCents)
+        assertEquals(BigDecimal.ONE, success.lines.single().proposedQuantity)
+        assertEquals(980L, success.cashRemainingCents)
+    }
+
+    @Test
     fun optimizerCarriesCashWhenNextShareWorsensAllocation() {
         val result = calculator.calculate(
             products = listOf(

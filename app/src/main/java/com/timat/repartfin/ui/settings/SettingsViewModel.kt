@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.timat.repartfin.data.FinanceRepositoryContract
 import com.timat.repartfin.data.local.FinancialProductEntity
 import com.timat.repartfin.domain.AccountType
+import com.timat.repartfin.domain.PriceState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -85,20 +86,29 @@ class SettingsViewModel(
                 )
 
                 _uiState.update { it.copy(isRefreshing = true, error = null) }
-                val savedProductId = repository.saveProduct(productToSave)
-                val savedProduct = productToSave.copy(id = savedProductId)
-                val quote = repository.refreshPrice(savedProduct)
-                _uiState.update {
-                    it.copy(
-                        isRefreshing = false,
-                        error = if (quote.priceCents == null) {
-                            "Produit enregistré, mais prix indisponible pour ${savedProduct.name}."
-                        } else {
-                            null
-                        },
-                    )
+                try {
+                    val savedProductId = repository.saveProduct(productToSave)
+                    val savedProduct = productToSave.copy(id = savedProductId)
+                    val quote = repository.refreshPrice(savedProduct)
+                    _uiState.update {
+                        it.copy(
+                            form = ProductFormState(),
+                            isRefreshing = false,
+                            error = if (quote.state != PriceState.Fresh || quote.priceCents == null) {
+                                "Produit enregistré, mais aucun prix récent trouvé pour ${savedProduct.name}."
+                            } else {
+                                null
+                            },
+                        )
+                    }
+                } catch (_: Exception) {
+                    _uiState.update {
+                        it.copy(
+                            isRefreshing = false,
+                            error = "Impossible d'enregistrer ce produit. Vérifiez notamment que l'ISIN est unique.",
+                        )
+                    }
                 }
-                clearForm()
             }
         }
     }
@@ -116,7 +126,11 @@ class SettingsViewModel(
             _uiState.update {
                 it.copy(
                     isRefreshing = false,
-                    error = if (quote.priceCents == null) "Prix indisponible pour ${product.name}." else null,
+                    error = if (quote.state != PriceState.Fresh || quote.priceCents == null) {
+                        "Aucun prix récent trouvé pour ${product.name} ; le prix enregistré est conservé."
+                    } else {
+                        null
+                    },
                 )
             }
         }

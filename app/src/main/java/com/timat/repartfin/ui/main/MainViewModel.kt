@@ -9,7 +9,9 @@ import com.timat.repartfin.data.local.FinancialProductEntity
 import com.timat.repartfin.data.local.MonthlyPurchaseEntity
 import com.timat.repartfin.domain.AllocationCalculationResult
 import com.timat.repartfin.domain.AllocationCalculator
+import com.timat.repartfin.domain.AllocationError
 import com.timat.repartfin.domain.MoneyFormatter
+import com.timat.repartfin.domain.PriceState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,13 +20,17 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.YearMonth
 
 class MainViewModel(
     private val repository: FinanceRepositoryContract,
     private val calculator: AllocationCalculator = AllocationCalculator(),
+    initialSafetyMarginPercent: String = "2",
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(MainUiState())
+    private val _uiState = MutableStateFlow(
+        MainUiState(safetyMarginText = initialSafetyMarginPercent),
+    )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     private var products: List<FinancialProductEntity> = emptyList()
@@ -58,6 +64,11 @@ class MainViewModel(
 
     fun setDcaText(value: String) {
         _uiState.update { it.copy(dcaText = value) }
+        recalculate()
+    }
+
+    fun setSafetyMarginText(value: String) {
+        _uiState.update { it.copy(safetyMarginText = value) }
         recalculate()
     }
 
@@ -126,16 +137,24 @@ class MainViewModel(
         productsToRefresh: List<FinancialProductEntity>,
         showSuccessMessage: Boolean,
     ) {
-        if (productsToRefresh.isEmpty()) return
+        if (productsToRefresh.isEmpty()) {
+            if (showSuccessMessage) {
+                _uiState.update { it.copy(snackbarMessage = "Aucun produit à actualiser.") }
+            }
+            return
+        }
         _uiState.update { it.copy(isRefreshingPrices = true, error = null) }
-        productsToRefresh.forEach { product ->
-            repository.refreshPrice(product)
+        val quotes = productsToRefresh.map { product ->
+            runCatching { repository.refreshPrice(product) }.getOrNull()
+        }
+        val freshPriceCount = quotes.count { quote ->
+            quote?.state == PriceState.Fresh && quote.priceCents != null && quote.currency == "EUR"
         }
         _uiState.update {
             it.copy(
                 isRefreshingPrices = false,
                 snackbarMessage = if (showSuccessMessage) {
-                    "Prix des lignes actualisés."
+                    refreshMessage(freshPriceCount, productsToRefresh.size)
                 } else {
                     it.snackbarMessage
                 },
@@ -238,6 +257,16 @@ class MainViewModel(
             }
             return
         }
+        val safetyMarginBps = parseSafetyMarginBps(sourceState.safetyMarginText)
+        if (safetyMarginBps == null) {
+            _uiState.update {
+                it.copy(
+                    error = "La marge de sécurité doit être comprise entre 0 et 100 %.",
+                    calculationError = AllocationError.InvalidSafetyMargin,
+                )
+            }
+            return
+        }
 
         val availableBudgetCents = dcaCents + sourceState.previousCashCents
         val invalidPriceProduct = sourceProducts.firstOrNull {
@@ -261,6 +290,7 @@ class MainViewModel(
             products = sourceProducts.mapNotNull { it.toAllocationProduct() },
             validatedPurchases = emptyList(),
             monthlyDcaCents = availableBudgetCents,
+            safetyMarginBps = safetyMarginBps,
         )
         when (result) {
             is AllocationCalculationResult.Error -> {
@@ -332,5 +362,19 @@ class MainViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return MainViewModel(repository) as T
         }
+    }
+}
+
+private fun parseSafetyMarginBps(value: String): Int? {
+    val percent = value.trim().replace(',', '.').toBigDecimalOrNull() ?: return null
+    if (percent < BigDecimal.ZERO || percent > BigDecimal(100)) return null
+    return percent.movePointRight(2).setScale(0, RoundingMode.HALF_UP).intValueExact()
+}
+
+private fun refreshMessage(freshPriceCount: Int, totalCount: Int): String {
+    return when (freshPriceCount) {
+        totalCount -> if (totalCount == 1) "Prix actualisé." else "$totalCount prix actualisés."
+        0 -> "Aucun prix récent obtenu ; prix enregistrés conservés."
+        else -> "$freshPriceCount/$totalCount prix actualisés ; autres prix conservés."
     }
 }

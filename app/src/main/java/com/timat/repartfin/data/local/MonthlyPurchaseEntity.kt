@@ -27,6 +27,10 @@ data class MonthlyPurchaseEntity(
     val month: String,
     val productId: Long,
     val quantity: BigDecimal,
+    /** Real executed unit price (V2). Older rows may hold the buffered calculation price. */
     val priceCents: Long,
+    /** Real amount paid for the line, fees included. */
     val investedAmountCents: Long,
+    /** Limit price proposed by the app when the order was prepared (V2+, null before). */
+    val limitPriceCents: Long? = null,
 )

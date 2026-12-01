@@ -210,6 +210,107 @@ class RealCsvImporterTest {
     }
 
     @Test
+    fun holdingFoundOnlyInOtherAccountIsUsedAndReportedForAccountFix() {
+        val csv = """
+            "date","account_type","category","type","symbol","shares","amount","currency"
+            "2026-06-02","DEFAULT","TRADING","BUY","IE00TEST0001","0.9853370000","-84.00","EUR"
+            "2026-08-03","DEFAULT","TRADING","BUY","IE00TEST0001","2.9404550000","-240.00","EUR"
+            "2026-06-02","PEA","TRADING","BUY","FR00TEST0002","3.0000000000","-30.00","EUR"
+        """.trimIndent()
+
+        val preview = RealCsvImporter.preview(
+            csv = csv,
+            month = "2026-12",
+            products = listOf(
+                product(id = 1, isin = "IE00TEST0001", accountType = "PEA", name = "Momentum"),
+                product(id = 2, isin = "FR00TEST0002", accountType = "PEA", name = "World"),
+            ),
+        )
+
+        val momentum = preview.holdings.first { it.productId == 1L }
+        assertEquals(0, BigDecimal("3.925792").compareTo(momentum.quantity))
+        assertEquals("CTO", momentum.fileAccountType)
+        assertTrue(momentum.foundInFile)
+        assertEquals(mapOf(1L to "CTO"), preview.toAccountTypeFixes())
+        assertEquals(null, preview.holdings.first { it.productId == 2L }.fileAccountType)
+    }
+
+    @Test
+    fun exactAccountWinsOverOtherAccountForSameIsin() {
+        val csv = """
+            "date","account_type","category","type","symbol","shares","amount","currency"
+            "2026-06-02","DEFAULT","TRADING","BUY","FR00TEST0002","5.0000000000","-50.00","EUR"
+            "2026-06-02","PEA","TRADING","BUY","FR00TEST0002","3.0000000000","-30.00","EUR"
+        """.trimIndent()
+
+        val preview = RealCsvImporter.preview(
+            csv = csv,
+            month = "2026-12",
+            products = listOf(product(id = 1, isin = "FR00TEST0002", accountType = "PEA", name = "World")),
+        )
+
+        val holding = preview.holdings.single()
+        assertEquals(0, BigDecimal("3").compareTo(holding.quantity))
+        assertEquals(null, holding.fileAccountType)
+        assertTrue(preview.toAccountTypeFixes().isEmpty())
+    }
+
+    @Test
+    fun deliveryRowsMoveHoldings() {
+        val csv = """
+            "date","account_type","category","type","symbol","shares","amount","currency"
+            "2026-01-02","DEFAULT","DELIVERY","FREE_RECEIPT","US00TEST0003","2.0000000000","","EUR"
+            "2026-02-02","DEFAULT","TRADING","BUY","US00TEST0003","1.0000000000","-10.00","EUR"
+            "2026-03-02","DEFAULT","DELIVERY","FREE_DELIVERY","US00TEST0003","-0.5000000000","","EUR"
+        """.trimIndent()
+
+        val preview = RealCsvImporter.preview(
+            csv = csv,
+            month = "2026-12",
+            products = listOf(product(id = 1, isin = "US00TEST0003", accountType = "CTO", name = "Stock")),
+        )
+
+        assertEquals(0, BigDecimal("2.5").compareTo(preview.holdings.single().quantity))
+    }
+
+    @Test
+    fun unknownFileResetsNothing() {
+        val csv = """
+            "date","account_type","category","type","symbol","shares","amount","currency"
+            "2026-01-02","PEA","TRADING","BUY","XX00UNKNOWN0","2.0000000000","-20.00","EUR"
+        """.trimIndent()
+
+        val preview = RealCsvImporter.preview(
+            csv = csv,
+            month = "2026-12",
+            products = listOf(product(id = 1, isin = "FR00TEST0002", accountType = "PEA", name = "World")),
+        )
+
+        assertTrue(preview.holdings.isEmpty())
+    }
+
+    @Test
+    fun productMissingFromFileIsFlagged() {
+        val csv = """
+            "date","account_type","category","type","symbol","shares","amount","currency"
+            "2026-01-02","PEA","TRADING","BUY","FR00TEST0002","2.0000000000","-20.00","EUR"
+        """.trimIndent()
+
+        val preview = RealCsvImporter.preview(
+            csv = csv,
+            month = "2026-12",
+            products = listOf(
+                product(id = 1, isin = "FR00TEST0002", accountType = "PEA", name = "World"),
+                product(id = 2, isin = "LU00TEST0004", accountType = "PEA", name = "Small caps"),
+            ),
+        )
+
+        val missing = preview.holdings.first { it.productId == 2L }
+        assertEquals(false, missing.foundInFile)
+        assertEquals(BigDecimal.ZERO, missing.quantity)
+    }
+
+    @Test
     fun missingHeadersReturnsIgnoredPreview() {
         val preview = RealCsvImporter.preview(
             csv = "\"date\",\"symbol\"\n\"2026-04-01\",\"ABC\"",

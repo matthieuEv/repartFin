@@ -37,19 +37,18 @@ object RealCsvImporter {
             .filter { it.isActive }
             .associateBy { ProductKey(it.isin.trim().uppercase(), it.accountType) }
         val aggregates = linkedMapOf<Long, ImportAggregate>()
-        val holdingAggregates = linkedMapOf<Long, HoldingAggregate>()
-        val ignoredRows = mutableListOf<RealCsvIgnoredRow>()
+        val holdingsByKey = linkedMapOf<ProductKey, BigDecimal>()
+        val ignoredRows = parsed.malformedLines
+            .map { RealCsvIgnoredRow(it, "Nombre de colonnes incorrect.") }
+            .toMutableList()
         val importableMonths = linkedSetOf<String>()
         var importedRows = 0
 
         parsed.rows.forEach { row ->
             val values = row.values
             val line = row.lineNumber
-            compatibleHolding(values, productsByKey)?.let { holding ->
-                val aggregate = holdingAggregates.getOrPut(holding.product.id) {
-                    HoldingAggregate(product = holding.product)
-                }
-                aggregate.quantity += holding.quantityDelta
+            holdingDelta(values)?.let { (key, delta) ->
+                holdingsByKey[key] = (holdingsByKey[key] ?: BigDecimal.ZERO) + delta
             }
             if (values.getValue("date").take(7) != month) {
                 compatibleImportMonth(values, productsByKey)?.let(importableMonths::add)
@@ -107,25 +106,12 @@ object RealCsvImporter {
                 investedAmountCents = aggregate.investedAmountCents,
             )
         }
-        val holdings = if (holdingAggregates.isEmpty()) {
-            emptyList()
-        } else {
-            products
-                .filter { it.isActive }
-                .map { product ->
-                    val quantity = holdingAggregates[product.id]
-                        ?.quantity
-                        ?.coerceAtLeast(BigDecimal.ZERO)
-                        ?: BigDecimal.ZERO
-                    RealCsvImportHoldingPreview(
-                        productId = product.id,
-                        name = product.name,
-                        isin = product.isin,
-                        accountType = product.accountType,
-                        quantity = quantity,
-                    )
-                }
-        }
+        val holdings = products
+            .filter { it.isActive }
+            .map { product -> holdingFor(product, holdingsByKey) }
+            // Nothing recognised at all: probably the wrong file, never reset everything to 0.
+            .takeIf { list -> list.any { it.foundInFile } }
+            .orEmpty()
 
         return RealCsvImportPreview(
             month = month,
@@ -139,16 +125,20 @@ object RealCsvImporter {
 
     private fun parseCsv(csv: String): ParsedCsv {
         val records = csv
+            .removePrefix("\uFEFF")
             .replace("\r\n", "\n")
             .replace('\r', '\n')
             .lineSequence()
-            .filter { it.isNotBlank() }
-            .mapIndexed { index, line -> ParsedLine(index + 1, parseCsvLine(line)) }
+            .mapIndexed { index, line -> index + 1 to line }
+            .filter { (_, line) -> line.isNotBlank() }
+            .map { (lineNumber, line) -> ParsedLine(lineNumber, parseCsvLine(line)) }
             .toList()
         val header = records.firstOrNull() ?: return ParsedCsv(emptyList(), emptyList())
-        val headers = header.values.map { it.trim() }
+        val headers = header.values.map { it.trim().removePrefix("\uFEFF") }
+        val malformedLines = mutableListOf<Int>()
         val rows = records.drop(1).mapNotNull { record ->
             if (record.values.size != headers.size) {
+                malformedLines += record.lineNumber
                 null
             } else {
                 ParsedCsvRow(
@@ -157,7 +147,7 @@ object RealCsvImporter {
                 )
             }
         }
-        return ParsedCsv(headers, rows)
+        return ParsedCsv(headers, rows, malformedLines)
     }
 
     private fun parseCsvLine(line: String): List<String> {
@@ -185,28 +175,56 @@ object RealCsvImporter {
         return values
     }
 
-    private fun compatibleHolding(
-        values: Map<String, String>,
-        productsByKey: Map<ProductKey, FinancialProductEntity>,
-    ): HoldingDelta? {
-        if (values.getValue("category") != "TRADING") return null
-        val type = values.getValue("type")
-        if (type != "BUY" && type != "SELL") return null
-        val accountType = when (values.getValue("account_type")) {
-            "PEA" -> "PEA"
-            "DEFAULT" -> "CTO"
-            else -> return null
-        }
+    /**
+     * Net share movement of a row for its (ISIN, account): trades plus security transfers
+     * (DELIVERY rows such as FREE_RECEIPT / FREE_DELIVERY carry signed quantities).
+     */
+    private fun holdingDelta(values: Map<String, String>): Pair<ProductKey, BigDecimal>? {
+        val accountType = accountTypeOf(values.getValue("account_type")) ?: return null
         val isin = values.getValue("symbol").trim().uppercase()
-        val product = productsByKey[ProductKey(isin, accountType)] ?: return null
+        if (isin.isEmpty()) return null
         val shares = values.getValue("shares").toBigDecimalOrNull() ?: return null
-        if (shares == BigDecimal.ZERO) return null
-        val quantityDelta = when (type) {
-            "BUY" -> shares.abs()
-            "SELL" -> shares.abs().negate()
+        if (shares.signum() == 0) return null
+        val delta = when (values.getValue("category")) {
+            "TRADING" -> when (values.getValue("type")) {
+                "BUY" -> shares.abs()
+                "SELL" -> shares.abs().negate()
+                else -> return null
+            }
+            "DELIVERY" -> shares
             else -> return null
         }
-        return HoldingDelta(product = product, quantityDelta = quantityDelta)
+        return ProductKey(isin, accountType) to delta
+    }
+
+    /**
+     * Holding of [product] in the file. Falls back to the same ISIN in another account when the
+     * configured account has no movement at all, and reports that account so it can be fixed.
+     */
+    private fun holdingFor(
+        product: FinancialProductEntity,
+        holdingsByKey: Map<ProductKey, BigDecimal>,
+    ): RealCsvImportHoldingPreview {
+        val isin = product.isin.trim().uppercase()
+        val exact = holdingsByKey[ProductKey(isin, product.accountType)]
+        val otherAccounts = holdingsByKey.filterKeys { it.isin == isin && it.accountType != product.accountType }
+        val fileAccountType = if (exact == null && otherAccounts.size == 1) otherAccounts.keys.single().accountType else null
+        val quantity = exact ?: fileAccountType?.let { otherAccounts.values.single() } ?: BigDecimal.ZERO
+        return RealCsvImportHoldingPreview(
+            productId = product.id,
+            name = product.name,
+            isin = product.isin,
+            accountType = product.accountType,
+            quantity = quantity.coerceAtLeast(BigDecimal.ZERO),
+            foundInFile = exact != null || fileAccountType != null,
+            fileAccountType = fileAccountType,
+        )
+    }
+
+    private fun accountTypeOf(value: String): String? = when (value) {
+        "PEA" -> "PEA"
+        "DEFAULT" -> "CTO"
+        else -> null
     }
 
     private fun compatibleImportMonth(
@@ -241,16 +259,6 @@ object RealCsvImporter {
         val accountType: String,
     )
 
-    private data class HoldingDelta(
-        val product: FinancialProductEntity,
-        val quantityDelta: BigDecimal,
-    )
-
-    private data class HoldingAggregate(
-        val product: FinancialProductEntity,
-        var quantity: BigDecimal = BigDecimal.ZERO,
-    )
-
     private data class ImportAggregate(
         val product: FinancialProductEntity,
         var quantity: BigDecimal = BigDecimal.ZERO,
@@ -267,6 +275,7 @@ object RealCsvImporter {
     private data class ParsedCsv(
         val headers: List<String>,
         val rows: List<ParsedCsvRow>,
+        val malformedLines: List<Int> = emptyList(),
     )
 
     private data class ParsedCsvRow(
@@ -317,6 +326,10 @@ data class RealCsvImportPreview(
         }
     }
 
+    fun toAccountTypeFixes(): Map<Long, String> {
+        return holdings.mapNotNull { holding -> holding.fileAccountType?.let { holding.productId to it } }.toMap()
+    }
+
     fun toCurrentQuantities(): Map<Long, BigDecimal> {
         return holdings.associate { holding -> holding.productId to holding.quantity }
     }
@@ -328,6 +341,10 @@ data class RealCsvImportHoldingPreview(
     val isin: String,
     val accountType: String,
     val quantity: BigDecimal,
+    /** False when the ISIN never appears in the file: the holding will be reset to 0. */
+    val foundInFile: Boolean = true,
+    /** Account the ISIN was found in, when it differs from the product's configured account. */
+    val fileAccountType: String? = null,
 )
 
 data class RealCsvImportPurchasePreview(

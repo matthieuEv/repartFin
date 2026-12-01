@@ -33,6 +33,7 @@ class YahooPriceProvider(
                 resolveBestQuote(normalizedIsin, cachedQuote)
             }
         }.getOrElse { error ->
+            if (error is kotlin.coroutines.cancellation.CancellationException) throw error
             debug("resolve failed isin=$normalizedIsin fallback cache error=${error.message}")
             cachedProduct.toCachedOrUnavailable()
         }
@@ -71,9 +72,11 @@ class YahooPriceProvider(
     }
 
     private fun expandEuropeanCandidates(symbols: List<String>): List<String> {
+        // Direct search hits (mapped to the ISIN by Yahoo) are always tried before
+        // guessed listings of the same ticker on other EUR exchanges.
         val expanded = linkedSetOf<String>()
+        expanded += symbols
         symbols.forEach { symbol ->
-            expanded += symbol
             val baseTicker = symbol.substringBefore('.').takeIf(String::isNotBlank) ?: return@forEach
             eurYahooSuffixes.forEach { suffix -> expanded += "$baseTicker$suffix" }
         }
@@ -120,7 +123,7 @@ class YahooPriceProvider(
         }
         return PriceQuote(
             priceCents = null,
-            currency = "EUR",
+            currency = "",
             symbol = this?.yahooSymbol,
             fetchedAtMillis = null,
             state = PriceState.Unavailable,

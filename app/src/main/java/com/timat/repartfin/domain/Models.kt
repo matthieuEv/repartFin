@@ -38,18 +38,30 @@ data class ValidatedPurchase(
 data class AllocationLine(
     val productId: Long,
     val proposedQuantity: BigDecimal,
+    /** Limit price: market price plus safety margin, rounded up to the cent. */
     val priceCents: Long,
+    /** Amount reserved at the limit price. */
     val proposedAmountCents: Long,
+    /** Allocation after purchase, at market prices. */
     val estimatedAllocationBps: Int,
     val targetAllocationBps: Int,
     val driftBps: Int,
+    val marketPriceCents: Long = priceCents,
+    /** Expected cost at the market price. */
+    val estimatedCostCents: Long = proposedAmountCents,
+    /** Allocation before this month's purchase, at market prices. */
+    val currentAllocationBps: Int = 0,
 )
 
 sealed interface AllocationCalculationResult {
     data class Success(
         val lines: List<AllocationLine>,
+        /** Budget left once every order is reserved at its limit price. */
         val cashRemainingCents: Long,
+        /** Total reserved at limit prices. */
         val totalInvestedCents: Long,
+        /** Total expected cost at market prices. */
+        val totalEstimatedCostCents: Long = totalInvestedCents,
     ) : AllocationCalculationResult
 
     data class Error(

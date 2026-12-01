@@ -70,7 +70,7 @@ class AllocationCalculatorTest {
     }
 
     @Test
-    fun peaProductsUseRoundedWholeEuroPricesForInvestmentAndCash() {
+    fun peaProductsUseCentPricesWithoutWholeEuroRounding() {
         val result = calculator.calculate(
             products = listOf(
                 product(
@@ -86,14 +86,14 @@ class AllocationCalculatorTest {
 
         val success = result as AllocationCalculationResult.Success
         val line = success.lines.single()
-        assertEquals(1_600L, line.priceCents)
+        assertEquals(1_551L, line.priceCents)
         assertEquals(2.bd(), line.proposedQuantity)
-        assertEquals(3_200L, line.proposedAmountCents)
-        assertEquals(0L, success.cashRemainingCents)
+        assertEquals(3_102L, line.proposedAmountCents)
+        assertEquals(98L, success.cashRemainingCents)
     }
 
     @Test
-    fun peaProductsRoundUnitPriceUpSoCashCannotBuyImpossibleShare() {
+    fun peaProductPricedBelowBudgetUnitCostDoesNotBuyImpossibleShare() {
         val result = calculator.calculate(
             products = listOf(
                 product(
@@ -109,9 +109,82 @@ class AllocationCalculatorTest {
 
         val success = result as AllocationCalculationResult.Success
         val line = success.lines.single()
-        assertEquals(1_100L, line.priceCents)
+        assertEquals(1_010L, line.priceCents)
         assertEquals(BigDecimal.ZERO, line.proposedQuantity)
         assertEquals(1_000L, success.cashRemainingCents)
+    }
+
+    @Test
+    fun peaProductWithSafetyMarginGetsCentRoundedLimitPrice() {
+        val result = calculator.calculate(
+            products = listOf(
+                product(
+                    id = 1,
+                    targetBps = 10_000,
+                    priceCents = 624,
+                    accountType = AccountType.PEA,
+                ),
+            ),
+            validatedPurchases = emptyList(),
+            monthlyDcaCents = 100_000,
+            safetyMarginBps = 200,
+        )
+
+        val success = result as AllocationCalculationResult.Success
+        assertEquals(637L, success.lines.single().priceCents)
+    }
+
+    @Test
+    fun estimatedCostUsesMarketPriceWhileProposedAmountUsesLimitPrice() {
+        val result = calculator.calculate(
+            products = listOf(
+                product(
+                    id = 1,
+                    targetBps = 10_000,
+                    priceCents = 624,
+                    accountType = AccountType.PEA,
+                ),
+            ),
+            validatedPurchases = emptyList(),
+            monthlyDcaCents = 5_000,
+            safetyMarginBps = 200,
+        )
+
+        val success = result as AllocationCalculationResult.Success
+        val line = success.lines.single()
+        // 637 limit = ceil(624 * 1.02); 7 shares fit (8 * 637 = 5096 > 5000).
+        assertEquals(7.bd(), line.proposedQuantity)
+        assertEquals(624L, line.marketPriceCents)
+        assertEquals(637L, line.priceCents)
+        assertEquals(line.proposedQuantity.toLong() * 637L, line.proposedAmountCents)
+        assertEquals(line.proposedQuantity.toLong() * 624L, line.estimatedCostCents)
+        assertEquals(4_368L, success.totalEstimatedCostCents)
+        assertEquals(4_459L, success.totalInvestedCents)
+    }
+
+    @Test
+    fun totalInvestedNeverExceedsBudgetAndCashAccountsForTheRest() {
+        val budgetCents = 30_000L
+        val result = calculator.calculate(
+            products = listOf(
+                product(id = 1, targetBps = 6_000, priceCents = 583, accountType = AccountType.PEA),
+                product(id = 2, targetBps = 1_000, priceCents = 508, accountType = AccountType.CTO),
+                product(id = 3, targetBps = 1_000, priceCents = 3_517, accountType = AccountType.PEA),
+                product(id = 4, targetBps = 1_000, priceCents = 36_884, accountType = AccountType.CTO),
+                product(id = 5, targetBps = 1_000, priceCents = 8_107, accountType = AccountType.PEA),
+            ),
+            validatedPurchases = emptyList(),
+            monthlyDcaCents = budgetCents,
+            safetyMarginBps = 200,
+        )
+
+        val success = result as AllocationCalculationResult.Success
+        assertTrue(success.totalInvestedCents <= budgetCents)
+        assertEquals(budgetCents, success.totalInvestedCents + success.cashRemainingCents)
+        assertEquals(
+            success.lines.sumOf { it.proposedAmountCents },
+            success.totalInvestedCents,
+        )
     }
 
     @Test

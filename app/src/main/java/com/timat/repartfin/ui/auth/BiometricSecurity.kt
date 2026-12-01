@@ -27,7 +27,7 @@ interface BiometricSecurity {
 
 class AndroidBiometricSecurity : BiometricSecurity {
     override fun availabilityError(activity: FragmentActivity): AuthErrorCode? {
-        val authenticators = BiometricManager.Authenticators.BIOMETRIC_STRONG
+        val authenticators = allowedAuthenticators()
         return when (BiometricManager.from(activity).canAuthenticate(authenticators)) {
             BiometricManager.BIOMETRIC_SUCCESS -> null
             BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> AuthErrorCode.NO_HARDWARE
@@ -46,9 +46,8 @@ class AndroidBiometricSecurity : BiometricSecurity {
     ) {
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle("Accès sécurisé")
-            .setSubtitle("Authentifiez-vous avec une biométrie forte")
-            .setNegativeButtonText("Annuler")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG)
+            .setSubtitle("Empreinte, visage ou code de l'appareil")
+            .setAllowedAuthenticators(allowedAuthenticators())
             .build()
         val prompt = BiometricPrompt(
             activity,
@@ -78,5 +77,18 @@ class AndroidBiometricSecurity : BiometricSecurity {
             BiometricPrompt.ERROR_SECURITY_UPDATE_REQUIRED -> AuthErrorCode.SECURITY_UPDATE_REQUIRED
             else -> AuthErrorCode.AUTH_FAILED
         }
+    }
+
+    /**
+     * Biometrics with a fallback on the device PIN/pattern, so the app never ends up locked
+     * when biometrics are unavailable. BIOMETRIC_STRONG | DEVICE_CREDENTIAL needs API 30+.
+     */
+    private fun allowedAuthenticators(): Int {
+        val biometric = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            BiometricManager.Authenticators.BIOMETRIC_STRONG
+        } else {
+            BiometricManager.Authenticators.BIOMETRIC_WEAK
+        }
+        return biometric or BiometricManager.Authenticators.DEVICE_CREDENTIAL
     }
 }

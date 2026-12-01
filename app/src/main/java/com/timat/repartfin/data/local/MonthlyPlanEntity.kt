@@ -10,4 +10,5 @@ data class MonthlyPlanEntity(
     val dcaAmountCents: Long,
     val cashRemainingCents: Long = 0L,
     val isValidated: Boolean,
+    val validatedAtMillis: Long? = null,
 )

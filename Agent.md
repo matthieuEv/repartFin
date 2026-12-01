@@ -28,9 +28,16 @@ This command compiles the debug code and runs the unit tests.
 
 ## Main Structure
 
-- `app/src/main/java/com/timat/repartfin/ui/main/`: main screen and displayed calculations.
-- `app/src/main/java/com/timat/repartfin/ui/settings/`: product management and CSV export.
-- `app/src/main/java/com/timat/repartfin/ui/auth/`: biometric lock.
+- `app/src/main/java/com/timat/repartfin/ui/month/`: "Ce mois" tab (proposal, validation sheet).
+- `app/src/main/java/com/timat/repartfin/ui/portfolio/`: "Portefeuille" tab (lines, editor, CSV sync).
+- `app/src/main/java/com/timat/repartfin/ui/history/`: "Historique" tab.
+- `app/src/main/java/com/timat/repartfin/ui/settings/`: safety margin and CSV export.
+- `app/schemas/`: exported Room schemas. Every schema change needs a new migration in `AppContainer` and a
+  case in `app/src/androidTest/.../MigrationTest.kt`. Never use `fallbackToDestructiveMigration` or
+  `OnConflictStrategy.REPLACE` on `financial_products` (it cascades and deletes purchase history).
+- `app/src/main/java/com/timat/repartfin/ui/auth/`: biometric lock. `MainActivity` is a `FragmentActivity`:
+  keep the explicit `androidx.fragment` dependency (biometric alone pulls 1.2.5, which crashes every
+  Compose `rememberLauncherForActivityResult` with "Can only use lower 16 bits for requestCode").
 - `app/src/main/java/com/timat/repartfin/domain/`: models and calculation logic.
 - `app/src/main/java/com/timat/repartfin/data/`: repository, CSV handling, prices, and persistence.
 - `app/src/main/AndroidManifest.xml`: Android configuration, main activity, and orientation.

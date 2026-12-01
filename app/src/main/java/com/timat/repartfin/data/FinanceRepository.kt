@@ -1,5 +1,7 @@
 package com.timat.repartfin.data
 
+import androidx.room.withTransaction
+import com.timat.repartfin.data.local.AppDatabase
 import com.timat.repartfin.data.local.FinancialProductDao
 import com.timat.repartfin.data.local.FinancialProductEntity
 import com.timat.repartfin.data.local.MonthlyPlanDao
@@ -13,43 +15,64 @@ import com.timat.repartfin.domain.ValidatedPurchase
 import kotlinx.coroutines.flow.Flow
 import java.math.BigDecimal
 
+sealed interface SaveProductResult {
+    data class Saved(val productId: Long) : SaveProductResult
+    data class DuplicateIsin(val existingName: String) : SaveProductResult
+}
+
+class MonthOrderException(message: String) : IllegalStateException(message)
+
 interface FinanceRepositoryContract {
     fun observeAllProducts(): Flow<List<FinancialProductEntity>>
     fun observeActiveProducts(): Flow<List<FinancialProductEntity>>
+    fun observeValidatedPlans(): Flow<List<MonthlyPlanEntity>>
     suspend fun getPlan(month: String): MonthlyPlanEntity?
     suspend fun getLastValidatedMonth(): String?
     suspend fun getPreviousDcaAmountBefore(month: String): Long?
     suspend fun getCarryoverCashBefore(month: String): Long
     suspend fun getValidatedPurchasesBefore(month: String): List<ValidatedPurchase>
-    suspend fun saveProduct(product: FinancialProductEntity): Long
+    suspend fun getPurchasesForMonth(month: String): List<MonthlyPurchaseEntity>
+    suspend fun getAllPurchases(): List<MonthlyPurchaseEntity>
+    suspend fun saveDraftDca(month: String, dcaAmountCents: Long)
+    suspend fun saveProduct(product: FinancialProductEntity): SaveProductResult
     suspend fun removeProduct(product: FinancialProductEntity)
+    suspend fun restoreProduct(productId: Long)
+    suspend fun updateCurrentQuantity(productId: Long, quantity: BigDecimal)
     suspend fun refreshPrice(product: FinancialProductEntity): PriceQuote
     suspend fun exportCsv(): String
-    suspend fun syncCurrentQuantities(quantitiesByProductId: Map<Long, BigDecimal>)
+    suspend fun syncCurrentQuantities(
+        quantitiesByProductId: Map<Long, BigDecimal>,
+        accountTypesByProductId: Map<Long, String> = emptyMap(),
+    )
     suspend fun validateMonth(
         month: String,
         dcaAmountCents: Long,
         cashRemainingCents: Long,
         purchases: List<MonthlyPurchaseEntity>,
     )
+    suspend fun unvalidateMonth(month: String)
 }
 
 class FinanceRepository(
+    private val database: AppDatabase? = null,
     private val productDao: FinancialProductDao,
     private val planDao: MonthlyPlanDao,
     private val purchaseDao: MonthlyPurchaseDao,
     private val priceProvider: PriceProvider,
+    private val clockMillis: () -> Long = { System.currentTimeMillis() },
 ) : FinanceRepositoryContract {
     override fun observeAllProducts(): Flow<List<FinancialProductEntity>> = productDao.observeAll()
 
     override fun observeActiveProducts(): Flow<List<FinancialProductEntity>> = productDao.observeActive()
+
+    override fun observeValidatedPlans(): Flow<List<MonthlyPlanEntity>> = planDao.observeValidated()
 
     override suspend fun getPlan(month: String): MonthlyPlanEntity? = planDao.get(month)
 
     override suspend fun getLastValidatedMonth(): String? = planDao.getLastValidated()?.month
 
     override suspend fun getPreviousDcaAmountBefore(month: String): Long? {
-        return planDao.getLastValidatedBefore(month)?.dcaAmountCents
+        return planDao.getLastBefore(month)?.dcaAmountCents
     }
 
     override suspend fun getCarryoverCashBefore(month: String): Long {
@@ -62,8 +85,36 @@ class FinanceRepository(
         }
     }
 
-    override suspend fun saveProduct(product: FinancialProductEntity): Long {
-        return productDao.upsert(product.copy(isin = product.isin.trim().uppercase()))
+    override suspend fun getPurchasesForMonth(month: String): List<MonthlyPurchaseEntity> {
+        return purchaseDao.getForMonth(month)
+    }
+
+    override suspend fun getAllPurchases(): List<MonthlyPurchaseEntity> = purchaseDao.getAll()
+
+    override suspend fun saveDraftDca(month: String, dcaAmountCents: Long) {
+        val existing = planDao.get(month)
+        if (existing?.isValidated == true) return
+        planDao.upsert(
+            MonthlyPlanEntity(
+                month = month,
+                dcaAmountCents = dcaAmountCents,
+                cashRemainingCents = 0L,
+                isValidated = false,
+            ),
+        )
+    }
+
+    override suspend fun saveProduct(product: FinancialProductEntity): SaveProductResult {
+        val normalized = product.copy(
+            name = product.name.trim(),
+            isin = product.isin.trim().uppercase(),
+        )
+        val sameIsin = productDao.getByIsin(normalized.isin)
+        if (sameIsin != null && sameIsin.id != normalized.id) {
+            return SaveProductResult.DuplicateIsin(sameIsin.name)
+        }
+        val rowId = productDao.upsert(normalized)
+        return SaveProductResult.Saved(if (normalized.id != 0L) normalized.id else rowId)
     }
 
     override suspend fun removeProduct(product: FinancialProductEntity) {
@@ -72,6 +123,14 @@ class FinanceRepository(
         } else {
             productDao.delete(product.id)
         }
+    }
+
+    override suspend fun restoreProduct(productId: Long) {
+        productDao.reactivate(productId)
+    }
+
+    override suspend fun updateCurrentQuantity(productId: Long, quantity: BigDecimal) {
+        productDao.updateCurrentQuantity(productId, quantity.coerceAtLeast(BigDecimal.ZERO))
     }
 
     suspend fun seedDebugProductsIfEmpty() {
@@ -96,7 +155,6 @@ class FinanceRepository(
         return quote
     }
 
-
     override suspend fun exportCsv(): String {
         return CsvExporter.export(
             products = productDao.getAll(),
@@ -105,29 +163,78 @@ class FinanceRepository(
         )
     }
 
-    override suspend fun syncCurrentQuantities(quantitiesByProductId: Map<Long, BigDecimal>) {
-        quantitiesByProductId.forEach { (productId, quantity) ->
-            productDao.updateCurrentQuantity(productId, quantity.coerceAtLeast(BigDecimal.ZERO))
+    override suspend fun syncCurrentQuantities(
+        quantitiesByProductId: Map<Long, BigDecimal>,
+        accountTypesByProductId: Map<Long, String>,
+    ) {
+        inTransaction {
+            quantitiesByProductId.forEach { (productId, quantity) ->
+                productDao.updateCurrentQuantity(productId, quantity.coerceAtLeast(BigDecimal.ZERO))
+            }
+            accountTypesByProductId.forEach { (productId, accountType) ->
+                productDao.updateAccountType(productId, accountType)
+            }
         }
     }
 
+    /**
+     * Saves what was really bought for [month]. Only the month after the last validated one,
+     * or the last validated month itself (correction), can be written: older months would
+     * break the cash carry-over chain.
+     */
     override suspend fun validateMonth(
         month: String,
         dcaAmountCents: Long,
         cashRemainingCents: Long,
         purchases: List<MonthlyPurchaseEntity>,
     ) {
-        val previousPurchases = purchaseDao.getForMonth(month)
-        planDao.upsert(
-            MonthlyPlanEntity(
-                month = month,
-                dcaAmountCents = dcaAmountCents,
-                cashRemainingCents = cashRemainingCents,
-                isValidated = true,
-            ),
-        )
-        purchaseDao.replaceForMonth(month, purchases)
-        applyPurchaseDelta(previousPurchases, purchases)
+        inTransaction {
+            val lastValidated = planDao.getLastValidated()?.month
+            if (lastValidated != null && month < lastValidated) {
+                throw MonthOrderException(
+                    "Impossible de valider un mois antérieur au dernier mois validé ($lastValidated).",
+                )
+            }
+            val previousPurchases = purchaseDao.getForMonth(month)
+            planDao.upsert(
+                MonthlyPlanEntity(
+                    month = month,
+                    dcaAmountCents = dcaAmountCents,
+                    cashRemainingCents = cashRemainingCents,
+                    isValidated = true,
+                    validatedAtMillis = clockMillis(),
+                ),
+            )
+            purchaseDao.replaceForMonth(month, purchases)
+            applyPurchaseDelta(previousPurchases, purchases)
+        }
+    }
+
+    override suspend fun unvalidateMonth(month: String) {
+        inTransaction {
+            val lastValidated = planDao.getLastValidated()
+            if (lastValidated?.month != month) {
+                throw MonthOrderException("Seul le dernier mois validé peut être rouvert.")
+            }
+            val previousPurchases = purchaseDao.getForMonth(month)
+            purchaseDao.deleteForMonth(month)
+            applyPurchaseDelta(previousPurchases, emptyList())
+            planDao.upsert(
+                lastValidated.copy(
+                    cashRemainingCents = 0L,
+                    isValidated = false,
+                    validatedAtMillis = null,
+                ),
+            )
+        }
+    }
+
+    private suspend fun inTransaction(block: suspend () -> Unit) {
+        if (database != null) {
+            database.withTransaction { block() }
+        } else {
+            block()
+        }
     }
 
     private suspend fun applyPurchaseDelta(

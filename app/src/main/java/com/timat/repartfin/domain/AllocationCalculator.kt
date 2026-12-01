@@ -32,6 +32,7 @@ class AllocationCalculator {
                 "La marge de sécurité doit être comprise entre 0 et 100 %.",
             )
         }
+        val marketPriceById = products.associate { it.id to it.priceCents }
         val calculationProducts = products.map { product ->
             product.copy(priceCents = product.priceCentsForCalculation(safetyMarginBps))
         }
@@ -80,7 +81,8 @@ class AllocationCalculator {
             previousQuantities,
             proposedQuantities,
         ).toDouble() + cashRemaining
-        while (true) {
+        var iterations = 0
+        while (iterations++ < MAX_ITERATIONS) {
             val currentObjective = targetValueObjective(
                 calculationProducts,
                 previousQuantities,
@@ -140,12 +142,17 @@ class AllocationCalculator {
             debug("buy product=${bestCandidate.product.name} cash=$cashRemaining quantities=${proposedQuantities.debugQuantities()}")
         }
 
-        val totalValue = totalPortfolioValue(calculationProducts, previousQuantities, proposedQuantities)
+        // Allocation percentages are reported at market prices, not at limit prices.
+        val marketProducts = calculationProducts.map { it.copy(priceCents = marketPriceById.getValue(it.id)) }
+        val noPurchase = calculationProducts.associate { it.id to BigDecimal.ZERO }
+        val totalValueAfter = totalPortfolioValue(marketProducts, previousQuantities, proposedQuantities)
+        val totalValueBefore = totalPortfolioValue(marketProducts, previousQuantities, noPurchase)
         val lines = calculationProducts.map { product ->
+            val marketProduct = product.copy(priceCents = marketPriceById.getValue(product.id))
             val proposedQuantity = proposedQuantities.getValue(product.id)
             val estimatedBps = allocationBps(
-                product,
-                totalValue,
+                marketProduct,
+                totalValueAfter,
                 previousQuantities,
                 proposedQuantities,
             )
@@ -157,6 +164,14 @@ class AllocationCalculator {
                 estimatedAllocationBps = estimatedBps,
                 targetAllocationBps = product.targetAllocationBps,
                 driftBps = estimatedBps - product.targetAllocationBps,
+                marketPriceCents = marketProduct.priceCents,
+                estimatedCostCents = proposedQuantity.amountCents(marketProduct.priceCents),
+                currentAllocationBps = allocationBps(
+                    marketProduct,
+                    totalValueBefore,
+                    previousQuantities,
+                    noPurchase,
+                ),
             )
         }
 
@@ -168,6 +183,7 @@ class AllocationCalculator {
             lines = lines,
             cashRemainingCents = cashRemaining,
             totalInvestedCents = monthlyDcaCents - cashRemaining,
+            totalEstimatedCostCents = lines.sumOfLong { it.estimatedCostCents },
         )
     }
 
@@ -240,8 +256,9 @@ class AllocationCalculator {
             .multiply((FULL_ALLOCATION_BPS + safetyMarginBps).toBigDecimal())
             .divide(FULL_ALLOCATION_BPS.toBigDecimal(), 0, RoundingMode.CEILING)
             .longValueExact()
-        if (accountType != AccountType.PEA) return bufferedPriceCents
-        return (((bufferedPriceCents + 99L) / 100L).coerceAtLeast(1L)) * 100L
+        // V1 also rounded each PEA unit price up to the whole euro, which reserved up to +16 %
+        // on cheap ETFs. The safety margin alone now covers price moves before execution.
+        return bufferedPriceCents
     }
 
     private fun Map<Long, BigDecimal>.debugQuantities(): String {
@@ -262,6 +279,7 @@ class AllocationCalculator {
 
     private companion object {
         const val FULL_ALLOCATION_BPS = 10_000
+        const val MAX_ITERATIONS = 200_000
     }
 }
 

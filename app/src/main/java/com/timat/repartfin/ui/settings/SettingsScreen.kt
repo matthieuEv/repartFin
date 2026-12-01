@@ -4,47 +4,39 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import com.timat.repartfin.BuildConfig
-import com.timat.repartfin.data.local.FinancialProductEntity
-import com.timat.repartfin.domain.AccountType
-import com.timat.repartfin.domain.MoneyFormatter
 import java.io.File
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
@@ -52,6 +44,7 @@ fun SettingsScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.csvExportContent) {
         val csv = state.csvExportContent ?: return@LaunchedEffect
@@ -77,51 +70,19 @@ fun SettingsScreen(
         }
     }
 
-    SettingsScreenContent(
-        state = state,
-        onBack = onBack,
-        onNameChange = viewModel::updateName,
-        onAccountChange = viewModel::updateAccountType,
-        onIsinChange = viewModel::updateIsin,
-        onTargetChange = viewModel::updateTargetPercent,
-        onSave = viewModel::save,
-        onCancel = viewModel::clearForm,
-        onEdit = viewModel::edit,
-        onRemove = viewModel::remove,
-        onRefreshPrice = viewModel::refreshPrice,
-        onExportCsv = viewModel::exportCsv,
-    )
-}
+    LaunchedEffect(state.message) {
+        state.message?.let {
+            snackbarHostState.showSnackbar(it)
+            viewModel.messageShown()
+        }
+    }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SettingsScreenContent(
-    state: SettingsUiState,
-    onBack: () -> Unit,
-    onNameChange: (String) -> Unit,
-    onAccountChange: (AccountType) -> Unit,
-    onIsinChange: (String) -> Unit,
-    onTargetChange: (String) -> Unit,
-    onSave: () -> Unit,
-    onCancel: () -> Unit,
-    onEdit: (FinancialProductEntity) -> Unit,
-    onRemove: (FinancialProductEntity) -> Unit,
-    onRefreshPrice: (FinancialProductEntity) -> Unit,
-    onExportCsv: () -> Unit,
-) {
     Scaffold(
+        contentWindowInsets = WindowInsets(0),
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
-                title = {
-                    Column {
-                        Text("Paramètres")
-                        Text(
-                            text = "Version ${BuildConfig.VERSION_NAME}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                },
+                title = { Text("Réglages") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Retour")
@@ -134,121 +95,64 @@ private fun SettingsScreenContent(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            item {
-                ProductForm(
-                    state = state,
-                    onNameChange = onNameChange,
-                    onAccountChange = onAccountChange,
-                    onIsinChange = onIsinChange,
-                    onTargetChange = onTargetChange,
-                    onSave = onSave,
-                    onCancel = onCancel,
-                )
-            }
-            item {
-                val totalOk = state.allocationTotalBps == 10_000
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Total cible : ${MoneyFormatter.formatBps(state.allocationTotalBps)}",
-                        color = if (totalOk) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.titleMedium,
+            item(key = "calcul") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionTitle("Calcul")
+                    OutlinedTextField(
+                        value = state.safetyMarginText,
+                        onValueChange = viewModel::setSafetyMargin,
+                        label = { Text("Marge de sécurité") },
+                        suffix = { Text("%") },
+                        singleLine = true,
+                        isError = state.safetyMarginError != null,
+                        supportingText = {
+                            Text(
+                                state.safetyMarginError
+                                    ?: "Le prix limite de chaque ordre = cours + cette marge. " +
+                                    "Elle couvre une hausse du cours avant l'exécution (parts entières en PEA).",
+                            )
+                        },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.fillMaxWidth(),
                     )
+                }
+            }
+
+            item(key = "donnees") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionTitle("Données")
                     OutlinedButton(
-                        onClick = onExportCsv,
+                        onClick = viewModel::exportCsv,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(Icons.Outlined.Share, contentDescription = null)
-                        Text("Exporter CSV")
+                        Text("Exporter en CSV")
                     }
+                    Text(
+                        "Vos données restent sur cet appareil. La synchronisation depuis un CSV courtier " +
+                            "se fait dans l'onglet Portefeuille.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
-            if (state.error != null) {
-                item {
-                    Text(state.error, color = MaterialTheme.colorScheme.error)
-                }
-            }
-            items(state.products, key = { it.id }) { product ->
-                ProductSettingsCard(
-                    product = product,
-                    onEdit = { onEdit(product) },
-                    onRemove = { onRemove(product) },
-                    onRefreshPrice = { onRefreshPrice(product) },
-                )
-            }
-        }
-    }
-}
 
-@Composable
-private fun ProductForm(
-    state: SettingsUiState,
-    onNameChange: (String) -> Unit,
-    onAccountChange: (AccountType) -> Unit,
-    onIsinChange: (String) -> Unit,
-    onTargetChange: (String) -> Unit,
-    onSave: () -> Unit,
-    onCancel: () -> Unit,
-) {
-    val form = state.form
-    Card {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Text(
-                text = if (form.editingProductId == null) "Nouveau produit" else "Modifier le produit",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            OutlinedTextField(
-                value = form.name,
-                onValueChange = onNameChange,
-                label = { Text("Nom") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = form.accountType == AccountType.PEA,
-                    onClick = { onAccountChange(AccountType.PEA) },
-                    label = { Text("PEA") },
-                )
-                FilterChip(
-                    selected = form.accountType == AccountType.CTO,
-                    onClick = { onAccountChange(AccountType.CTO) },
-                    label = { Text("CTO") },
-                )
-            }
-            OutlinedTextField(
-                value = form.isin,
-                onValueChange = onIsinChange,
-                label = { Text("ISIN") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
-            OutlinedTextField(
-                value = form.targetPercent,
-                onValueChange = onTargetChange,
-                label = { Text("Cible") },
-                suffix = { Text("%") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedButton(
-                    onClick = onCancel,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Annuler")
-                }
-                Button(
-                    onClick = onSave,
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("Enregistrer")
+            item(key = "about") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionTitle("À propos")
+                    Text(
+                        "Version ${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    Text(
+                        "Cours fournis par Yahoo Finance, à titre indicatif. " +
+                            "Cette application n'est pas un conseil en investissement.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
@@ -256,48 +160,10 @@ private fun ProductForm(
 }
 
 @Composable
-private fun ProductSettingsCard(
-    product: FinancialProductEntity,
-    onEdit: () -> Unit,
-    onRemove: () -> Unit,
-    onRefreshPrice: () -> Unit,
-) {
-    Card {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(product.name, style = MaterialTheme.typography.titleMedium)
-                    Text("${product.accountType} · ${product.isin}", style = MaterialTheme.typography.bodySmall)
-                }
-                AssistChip(
-                    onClick = {},
-                    label = { Text(if (product.isActive) "Actif" else "Archivé") },
-                )
-            }
-            Text(
-                "Cible ${MoneyFormatter.formatBps(product.targetAllocationBps)} · " +
-                    "${MoneyFormatter.formatQuantity(product.currentQuantity)} action(s)",
-            )
-            Text(
-                "Prix ${product.lastPriceCents?.let { MoneyFormatter.formatPrice(it, product.lastPriceCurrency) } ?: "indisponible"} · ${product.yahooSymbol ?: "symbole non résolu"}",
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = onRefreshPrice) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = "Rafraîchir")
-                }
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Outlined.Edit, contentDescription = "Modifier")
-                }
-                IconButton(onClick = onRemove) {
-                    Icon(Icons.Outlined.Delete, contentDescription = "Supprimer")
-                }
-            }
-        }
-    }
+private fun SectionTitle(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+    )
 }

@@ -1,8 +1,7 @@
 package com.timat.repartfin.data.local
 
 import androidx.room.Dao
-import androidx.room.Insert
-import androidx.room.OnConflictStrategy
+import androidx.room.Upsert
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
@@ -32,8 +31,15 @@ interface FinancialProductDao {
     @Query("SELECT * FROM financial_products WHERE isin = :isin LIMIT 1")
     suspend fun getByIsin(isin: String): FinancialProductEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    /**
+     * Real INSERT-or-UPDATE. Never use OnConflictStrategy.REPLACE here: it deletes the
+     * row first, which cascades to monthly_purchases and wipes the product history.
+     */
+    @Upsert
     suspend fun upsert(product: FinancialProductEntity): Long
+
+    @Query("UPDATE financial_products SET isActive = 1 WHERE id = :id")
+    suspend fun reactivate(id: Long)
 
     @Query("UPDATE financial_products SET isActive = 0 WHERE id = :id")
     suspend fun deactivate(id: Long)
@@ -58,6 +64,9 @@ interface FinancialProductDao {
         currency: String?,
         fetchedAtMillis: Long?,
     )
+
+    @Query("UPDATE financial_products SET accountType = :accountType WHERE id = :id")
+    suspend fun updateAccountType(id: Long, accountType: String)
 
     @Query("UPDATE financial_products SET currentQuantity = :quantity WHERE id = :id")
     suspend fun updateCurrentQuantity(id: Long, quantity: java.math.BigDecimal)

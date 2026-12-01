@@ -26,12 +26,16 @@ class AppContainer(context: Context) {
         context.applicationContext,
         AppDatabase::class.java,
         "repartfin.db",
-    ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build()
+    ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build()
 
     private val okHttpClient = OkHttpClient.Builder()
         .addInterceptor(
             HttpLoggingInterceptor().apply {
-                level = HttpLoggingInterceptor.Level.BASIC
+                level = if (BuildConfig.DEBUG) {
+                    HttpLoggingInterceptor.Level.BASIC
+                } else {
+                    HttpLoggingInterceptor.Level.NONE
+                }
             },
         )
         .build()
@@ -52,7 +56,10 @@ class AppContainer(context: Context) {
 
     private val productDao = database.financialProductDao()
 
+    val preferences = AppPreferences(context.applicationContext)
+
     val repository = FinanceRepository(
+        database = database,
         productDao = productDao,
         planDao = database.monthlyPlanDao(),
         purchaseDao = database.monthlyPurchaseDao(),
@@ -69,14 +76,14 @@ class AppContainer(context: Context) {
         }
     }
 
-    private companion object {
-        val MIGRATION_1_2 = object : Migration(1, 2) {
+    companion object {
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE monthly_plans ADD COLUMN cashRemainingCents INTEGER NOT NULL DEFAULT 0")
             }
         }
 
-        val MIGRATION_2_3 = object : Migration(2, 3) {
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
@@ -162,7 +169,7 @@ class AppContainer(context: Context) {
             }
         }
 
-        val MIGRATION_3_4 = object : Migration(3, 4) {
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(
                     """
@@ -262,6 +269,14 @@ class AppContainer(context: Context) {
                 db.execSQL("ALTER TABLE monthly_purchases_new RENAME TO monthly_purchases")
                 db.execSQL("CREATE INDEX index_monthly_purchases_month ON monthly_purchases(month)")
                 db.execSQL("CREATE INDEX index_monthly_purchases_productId ON monthly_purchases(productId)")
+            }
+        }
+
+        /** V2: adds validation timestamp and the proposed limit price. Non destructive. */
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE monthly_plans ADD COLUMN validatedAtMillis INTEGER")
+                db.execSQL("ALTER TABLE monthly_purchases ADD COLUMN limitPriceCents INTEGER")
             }
         }
     }

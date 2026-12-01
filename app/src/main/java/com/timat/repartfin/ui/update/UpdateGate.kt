@@ -34,7 +34,8 @@ fun UpdateGate(
     val state = viewModel.updateState
 
     LaunchedEffect(Unit) {
-        viewModel.checkOnce()
+        // Local debug builds are always "v0.0.0-dev": do not nag about releases.
+        if (!com.timat.repartfin.BuildConfig.DEBUG) viewModel.checkOnce()
     }
 
     content()
@@ -42,9 +43,9 @@ fun UpdateGate(
     if (state is UpdateState.UpdateAvailable) {
         AlertDialog(
             onDismissRequest = viewModel::dismissUpdate,
-            title = { Text("Update available") },
+            title = { Text("Mise à jour disponible") },
             text = {
-                Text("A newer version of repartFin is available: ${state.latestVersionName}.")
+                Text("La version ${state.latestVersionName} de repartFin est disponible.")
             },
             confirmButton = {
                 Button(
@@ -57,12 +58,12 @@ fun UpdateGate(
                         viewModel.dismissUpdate()
                     },
                 ) {
-                    Text("Open release")
+                    Text("Voir la version")
                 }
             },
             dismissButton = {
                 TextButton(onClick = viewModel::dismissUpdate) {
-                    Text("Later")
+                    Text("Plus tard")
                 }
             },
         )

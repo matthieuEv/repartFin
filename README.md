@@ -16,28 +16,41 @@ It helps decide what to buy each month based on a monthly DCA amount, leftover c
 
 ## Features
 
-- Add and edit financial products.
-- Manage `PEA` and `CTO` accounts.
-- Define a target allocation for each product.
-- Automatically calculate the amount or number of shares to buy each month.
-- Carry leftover cash over to the next month.
-- Refresh available prices.
-- Validate a monthly investment plan.
-- Import an actual CSV file to replace planned purchases with executed purchases.
-- Export configured products to CSV.
-- Quickly copy the ISIN, name, or price to enter from a row.
-- Biometric lock when opening the app.
+The app has three tabs:
+
+- **Ce mois** (this month): enter the amount to invest and get a short list of orders to place, as
+  "N shares · limit X €". Each order shows its estimated cost. The total and the **Valider** (validate)
+  button stay pinned at the bottom of the screen.
+  - **Limit price** = latest price + a safety margin (2 % by default), rounded up to the cent. Orders
+    still fill if the price rises before they execute. PEA orders are whole shares only.
+  - Tap a line to copy the ISIN, the quantity or the limit price in a broker-friendly format, to see
+    the allocation before and after the purchase, or to force a quantity.
+  - **Valider** asks what was really bought: quantities and amounts paid, fees included. Leftover cash
+    is computed from those real amounts and carried over to the next month.
+  - A validated month is frozen. The last validated month can be corrected or reopened.
+- **Portefeuille** (portfolio): the estimated value, plus current vs target allocation for each line.
+  - Add or edit a line in a bottom sheet: name, `PEA`/`CTO`, ISIN (checksum validated), target
+    allocation and shares held.
+  - Archive a line, with an undo option.
+  - Sync your holdings from a broker CSV, with a before/after preview.
+- **Historique** (history): validated months with the amount invested, the purchases and the cash
+  carried over.
+- **Réglages** (settings): the default safety margin and the CSV export.
+- Biometric lock, with the device PIN/pattern as a fallback.
 
 ## How To Use
 
-1. Open the settings screen.
-2. Add the products you want to track with their name, ISIN, account, and target allocation.
-3. Make sure the total target allocation is `100%`.
-4. Go back to the main screen.
-5. Enter the monthly DCA amount.
-6. Review the proposed purchases for the month.
-7. Tap a row to quickly copy the ISIN, name, or price to enter.
-8. Validate the month after making the purchases, or import a full account CSV to synchronize the current number of shares.
+1. In **Portefeuille**, add the lines you track. Their targets must add up to `100%`.
+2. In **Ce mois**, enter the amount to invest this month.
+3. Place the orders shown, using the limit price. Tap a line to copy the values you need.
+4. Tap **Valider** and check the executed quantities and amounts.
+
+## Upgrading From V1
+
+V2 keeps the same package and local database. Installing it over V1 keeps your lines, shares held and
+validated months; the Room migration 4 → 5 only adds columns. Months validated with V1 may hold unit
+prices rounded up to the euro. Use **Corriger** (correct) on the last validated month to enter the real
+amounts.
 
 ## Internet Access
 

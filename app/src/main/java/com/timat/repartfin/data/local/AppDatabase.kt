@@ -10,8 +10,8 @@ import androidx.room.TypeConverters
         MonthlyPlanEntity::class,
         MonthlyPurchaseEntity::class,
     ],
-    version = 4,
-    exportSchema = false,
+    version = 5,
+    exportSchema = true,
 )
 @TypeConverters(BigDecimalConverters::class)
 abstract class AppDatabase : RoomDatabase() {

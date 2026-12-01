@@ -87,6 +87,7 @@ fun MonthScreen(
             onOpenSettings = onOpenSettings,
             onOpenPortfolio = onOpenPortfolio,
             onOverride = viewModel::setQuantityOverride,
+            onAmountOverride = viewModel::setAmountOverride,
             onValidate = viewModel::openValidation,
             onCorrect = viewModel::openCorrection,
             onReopen = viewModel::reopenMonth,
@@ -107,6 +108,7 @@ data class MonthActions(
     val onOpenSettings: () -> Unit,
     val onOpenPortfolio: () -> Unit,
     val onOverride: (Long, java.math.BigDecimal?) -> Unit,
+    val onAmountOverride: (Long, Long?) -> Unit = { _, _ -> },
     val onValidate: () -> Unit,
     val onCorrect: () -> Unit,
     val onReopen: () -> Unit,
@@ -248,6 +250,7 @@ fun MonthScreenContent(state: MonthUiState, actions: MonthActions) {
             row = row,
             onDismiss = { selectedProductId = null },
             onOverride = { quantity -> actions.onOverride(row.productId, quantity) },
+            onAmountOverride = { amount -> actions.onAmountOverride(row.productId, amount) },
         )
     }
 
@@ -316,7 +319,7 @@ private fun BudgetCard(
             }
             AmountLine("Budget disponible", MoneyFormatter.formatCents(state.budgetCents), emphasize = true)
             Text(
-                text = "Prix limite = cours + ${MoneyFormatter.formatBpsInput(state.safetyMarginBps)} % de marge · Modifier",
+                text = "Limite PEA = cours + ${MoneyFormatter.formatBpsInput(state.safetyMarginBps)} % de marge · Modifier",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.clickable(onClick = onEditMargin).padding(vertical = 4.dp),
@@ -372,7 +375,10 @@ private fun PurchaseRow(row: MonthRow, onClick: () -> Unit) {
                     )
                 }
                 Text(
-                    text = if (row.hasPurchase) {
+                    text = if (row.hasPurchase && row.isAmountOrder) {
+                        "Investir ${MoneyFormatter.formatCents(row.reservedCents)} · ≈ ${MoneyFormatter.formatQuantity(row.quantity.setScale(2, java.math.RoundingMode.DOWN))} part" +
+                            if (row.isOverridden) " · forcé" else ""
+                    } else if (row.hasPurchase) {
                         "${MoneyFormatter.formatQuantity(row.quantity)} part(s) · limite ${row.limitPriceCents?.let(MoneyFormatter::formatCents) ?: "—"}" +
                             if (row.isOverridden) " · forcé" else ""
                     } else {

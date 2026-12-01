@@ -12,6 +12,7 @@ class AllocationCalculator {
         monthlyDcaCents: Long,
         quantityOverrides: Map<Long, BigDecimal> = emptyMap(),
         safetyMarginBps: Int = 0,
+        amountOverridesCents: Map<Long, Long> = emptyMap(),
     ): AllocationCalculationResult {
         debug("start dca=$monthlyDcaCents products=${products.joinToString { it.debugSummary() }} validated=${validatedPurchases.joinToString()}")
         if (products.isEmpty()) {
@@ -43,7 +44,7 @@ class AllocationCalculator {
                 "Tous les produits doivent avoir un prix EUR disponible.",
             )
         }
-        if (monthlyDcaCents < 0L || quantityOverrides.values.any { it < BigDecimal.ZERO }) {
+        if (monthlyDcaCents < 0L || quantityOverrides.values.any { it < BigDecimal.ZERO } || amountOverridesCents.values.any { it < 0L }) {
             return AllocationCalculationResult.Error(
                 AllocationError.InvalidOverride,
                 "Les montants et quantités doivent être positifs.",
@@ -51,7 +52,7 @@ class AllocationCalculator {
         }
 
         val productsById = calculationProducts.associateBy { it.id }
-        if (quantityOverrides.keys.any { it !in productsById }) {
+        if ((quantityOverrides.keys + amountOverridesCents.keys).any { it !in productsById }) {
             return AllocationCalculationResult.Error(
                 AllocationError.InvalidOverride,
                 "Un ajustement manuel cible un produit inconnu.",
@@ -61,11 +62,27 @@ class AllocationCalculator {
         val previousQuantities = validatedPurchases
             .groupBy { it.productId }
             .mapValues { (_, purchases) -> purchases.sumOfBigDecimal { it.quantity } }
+        // CTO lines are bought by amount (fractional shares): the order is "invest X EUR".
+        val amountOrderIds = calculationProducts.filter { it.isAmountOrder() }.map { it.id }.toSet()
+        val amountsCents = mutableMapOf<Long, Long>()
+        quantityOverrides.forEach { (id, quantity) ->
+            if (id in amountOrderIds) amountsCents[id] = quantity.amountCents(productsById.getValue(id).priceCents)
+        }
+        amountOverridesCents.forEach { (id, amount) ->
+            if (id in amountOrderIds) amountsCents[id] = amount
+        }
         val proposedQuantities = calculationProducts.associate { product ->
-            product.id to (quantityOverrides[product.id] ?: BigDecimal.ZERO)
+            val quantity = if (product.id in amountOrderIds) {
+                amountsCents[product.id]?.let { fractionalQuantity(it, product.priceCents) }
+            } else {
+                quantityOverrides[product.id] ?: amountOverridesCents[product.id]?.let { amount ->
+                    amount.toBigDecimal().divide(product.priceCents.toBigDecimal(), 0, RoundingMode.DOWN)
+                }
+            }
+            product.id to (quantity ?: BigDecimal.ZERO)
         }.toMutableMap()
         var cashRemaining = monthlyDcaCents - calculationProducts.sumOfLong { product ->
-            proposedQuantities.getValue(product.id).amountCents(product.priceCents)
+            amountsCents[product.id] ?: proposedQuantities.getValue(product.id).amountCents(product.priceCents)
         }
 
         if (cashRemaining < 0L) {
@@ -75,12 +92,27 @@ class AllocationCalculator {
             )
         }
 
-        val lockedProductIds = quantityOverrides.keys
+        val lockedProductIds = quantityOverrides.keys + amountOverridesCents.keys
         val targetTotalValue = totalPortfolioValue(
             calculationProducts,
             previousQuantities,
             proposedQuantities,
         ).toDouble() + cashRemaining
+
+        // Amount orders first get their fair share of the budget, to the cent. Whole-share lines
+        // then share what is left; their rounding leftover is carried over, not pushed to CTO.
+        fairShareCents(
+            products = calculationProducts.filter { it.id !in lockedProductIds },
+            previousQuantities = previousQuantities,
+            proposedQuantities = proposedQuantities,
+            cashCents = cashRemaining,
+        ).forEach { (id, share) ->
+            if (id !in amountOrderIds) return@forEach
+            val amount = minOf(share, cashRemaining).takeIf { it >= MIN_AMOUNT_ORDER_CENTS } ?: 0L
+            amountsCents[id] = amount
+            proposedQuantities[id] = fractionalQuantity(amount, productsById.getValue(id).priceCents)
+            cashRemaining -= amount
+        }
         var iterations = 0
         while (iterations++ < MAX_ITERATIONS) {
             val currentObjective = targetValueObjective(
@@ -91,7 +123,7 @@ class AllocationCalculator {
             )
             val candidates = calculationProducts
                 .asSequence()
-                .filter { it.id !in lockedProductIds }
+                .filter { it.id !in lockedProductIds && it.id !in amountOrderIds }
                 .filter { it.priceCents <= cashRemaining }
                 .map { product ->
                     proposedQuantities[product.id] = proposedQuantities.getValue(product.id) + BigDecimal.ONE
@@ -156,16 +188,19 @@ class AllocationCalculator {
                 previousQuantities,
                 proposedQuantities,
             )
+            val isAmountOrder = product.id in amountOrderIds
+            val amountCents = amountsCents[product.id] ?: 0L
             AllocationLine(
                 productId = product.id,
                 proposedQuantity = proposedQuantity,
                 priceCents = product.priceCents,
-                proposedAmountCents = proposedQuantity.amountCents(product.priceCents),
+                proposedAmountCents = if (isAmountOrder) amountCents else proposedQuantity.amountCents(product.priceCents),
                 estimatedAllocationBps = estimatedBps,
                 targetAllocationBps = product.targetAllocationBps,
                 driftBps = estimatedBps - product.targetAllocationBps,
                 marketPriceCents = marketProduct.priceCents,
-                estimatedCostCents = proposedQuantity.amountCents(marketProduct.priceCents),
+                estimatedCostCents = if (isAmountOrder) amountCents else proposedQuantity.amountCents(marketProduct.priceCents),
+                isAmountOrder = isAmountOrder,
                 currentAllocationBps = allocationBps(
                     marketProduct,
                     totalValueBefore,
@@ -251,7 +286,42 @@ class AllocationCalculator {
         return "$id:$name target=$targetAllocationBps current=$currentQuantity price=$priceCents account=$accountType"
     }
 
+    /**
+     * Water-filling: the purchase each product would get if every line could be bought to the
+     * cent, without selling. Overweight lines get nothing; the others are lifted to a common level.
+     */
+    private fun fairShareCents(
+        products: List<AllocationProduct>,
+        previousQuantities: Map<Long, BigDecimal>,
+        proposedQuantities: Map<Long, BigDecimal>,
+        cashCents: Long,
+    ): Map<Long, Long> {
+        if (cashCents <= 0L || products.none { it.targetAllocationBps > 0 }) return emptyMap()
+        val values = products.associate { it.id to productValue(it, previousQuantities, proposedQuantities).toDouble() }
+        fun weight(product: AllocationProduct) = product.targetAllocationBps.toDouble() / FULL_ALLOCATION_BPS
+        fun need(product: AllocationProduct, level: Double) = maxOf(0.0, weight(product) * level - values.getValue(product.id))
+        fun spent(level: Double) = products.sumOf { need(it, level) }
+        var low = 0.0
+        var high = 1.0
+        while (spent(high) < cashCents) high *= 2
+        repeat(100) {
+            val middle = (low + high) / 2
+            if (spent(middle) < cashCents) low = middle else high = middle
+        }
+        // Rounded to the cent; callers still cap each amount by the cash actually left.
+        return products.associate { it.id to Math.round(need(it, high)) }
+    }
+
+    private fun fractionalQuantity(amountCents: Long, priceCents: Long): BigDecimal {
+        if (amountCents <= 0L) return BigDecimal.ZERO
+        return amountCents.toBigDecimal().divide(priceCents.toBigDecimal(), QUANTITY_SCALE, RoundingMode.DOWN)
+    }
+
+    private fun AllocationProduct.isAmountOrder(): Boolean = accountType == AccountType.CTO
+
     private fun AllocationProduct.priceCentsForCalculation(safetyMarginBps: Int): Long {
+        // An amount order executes whatever the price: only whole-share limit orders need a margin.
+        if (isAmountOrder()) return priceCents
         val bufferedPriceCents = priceCents.toBigDecimal()
             .multiply((FULL_ALLOCATION_BPS + safetyMarginBps).toBigDecimal())
             .divide(FULL_ALLOCATION_BPS.toBigDecimal(), 0, RoundingMode.CEILING)
@@ -280,6 +350,10 @@ class AllocationCalculator {
     private companion object {
         const val FULL_ALLOCATION_BPS = 10_000
         const val MAX_ITERATIONS = 200_000
+        const val QUANTITY_SCALE = 6
+
+        /** Brokers refuse fractional orders below 1 EUR. */
+        const val MIN_AMOUNT_ORDER_CENTS = 100L
     }
 }
 

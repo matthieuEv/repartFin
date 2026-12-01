@@ -188,39 +188,27 @@ class AllocationCalculatorTest {
     }
 
     @Test
-    fun ctoProductsKeepCentPricesForInvestmentAndCash() {
+    fun ctoLineIsAnAmountToTheCentWithoutMargin() {
         val result = calculator.calculate(
-            products = listOf(
-                product(
-                    id = 1,
-                    targetBps = 10_000,
-                    priceCents = 1_551,
-                    accountType = AccountType.CTO,
-                ),
-            ),
+            products = listOf(product(id = 1, targetBps = 10_000, priceCents = 1_551, accountType = AccountType.CTO)),
             validatedPurchases = emptyList(),
             monthlyDcaCents = 3_200,
+            safetyMarginBps = 200,
         )
 
-        val success = result as AllocationCalculationResult.Success
-        val line = success.lines.single()
+        val line = (result as AllocationCalculationResult.Success).lines.single()
+        assertTrue(line.isAmountOrder)
         assertEquals(1_551L, line.priceCents)
-        assertEquals(2.bd(), line.proposedQuantity)
-        assertEquals(3_102L, line.proposedAmountCents)
-        assertEquals(98L, success.cashRemainingCents)
+        assertEquals(3_200L, line.proposedAmountCents)
+        assertEquals(3_200L, line.estimatedCostCents)
+        assertEquals(BigDecimal("2.063185"), line.proposedQuantity)
+        assertEquals(0L, result.cashRemainingCents)
     }
 
     @Test
-    fun safetyMarginRoundsTheReservedUnitPriceUp() {
+    fun peaLimitPriceKeepsSafetyMarginRoundedUp() {
         val result = calculator.calculate(
-            products = listOf(
-                product(
-                    id = 1,
-                    targetBps = 10_000,
-                    priceCents = 1_000,
-                    accountType = AccountType.CTO,
-                ),
-            ),
+            products = listOf(product(id = 1, targetBps = 10_000, priceCents = 1_000)),
             validatedPurchases = emptyList(),
             monthlyDcaCents = 2_000,
             safetyMarginBps = 200,
@@ -230,6 +218,78 @@ class AllocationCalculatorTest {
         assertEquals(1_020L, success.lines.single().priceCents)
         assertEquals(BigDecimal.ONE, success.lines.single().proposedQuantity)
         assertEquals(980L, success.cashRemainingCents)
+    }
+
+    @Test
+    fun mixedPortfolioGivesCtoItsShareAndCarriesOnlyPeaRounding() {
+        val result = calculator.calculate(
+            products = listOf(
+                product(id = 1, targetBps = 9_000, priceCents = 700),
+                product(id = 2, targetBps = 1_000, priceCents = 7_700, accountType = AccountType.CTO),
+            ),
+            validatedPurchases = emptyList(),
+            monthlyDcaCents = 50_000,
+            safetyMarginBps = 200,
+        )
+
+        val success = result as AllocationCalculationResult.Success
+        val pea = success.lines.first { it.productId == 1L }
+        val cto = success.lines.first { it.productId == 2L }
+        assertEquals(5_000L, cto.proposedAmountCents)
+        assertEquals(714L, pea.priceCents)
+        assertEquals(63.bd(), pea.proposedQuantity)
+        assertEquals(50_000L - 5_000L - 63 * 714L, success.cashRemainingCents)
+        assertEquals(50_000L, success.totalInvestedCents + success.cashRemainingCents)
+    }
+
+    @Test
+    fun underweightCtoLineCatchesUpBeforeOverweightPea() {
+        val result = calculator.calculate(
+            products = listOf(
+                product(id = 1, targetBps = 9_000, priceCents = 700, currentQuantity = 300),
+                product(id = 2, targetBps = 1_000, priceCents = 7_700, accountType = AccountType.CTO),
+            ),
+            validatedPurchases = emptyList(),
+            monthlyDcaCents = 10_000,
+        )
+
+        val success = result as AllocationCalculationResult.Success
+        assertEquals(10_000L, success.lines.first { it.productId == 2L }.proposedAmountCents)
+        assertEquals(BigDecimal.ZERO, success.lines.first { it.productId == 1L }.proposedQuantity)
+    }
+
+    @Test
+    fun ctoAmountBelowOneEuroIsSkipped() {
+        val result = calculator.calculate(
+            products = listOf(
+                product(id = 1, targetBps = 9_950, priceCents = 100),
+                product(id = 2, targetBps = 50, priceCents = 7_700, accountType = AccountType.CTO),
+            ),
+            validatedPurchases = emptyList(),
+            monthlyDcaCents = 1_000,
+        )
+
+        val success = result as AllocationCalculationResult.Success
+        assertEquals(0L, success.lines.first { it.productId == 2L }.proposedAmountCents)
+        assertEquals(BigDecimal.ZERO, success.lines.first { it.productId == 2L }.proposedQuantity)
+    }
+
+    @Test
+    fun ctoAmountOverrideIsExactAndLocked() {
+        val result = calculator.calculate(
+            products = listOf(
+                product(id = 1, targetBps = 5_000, priceCents = 700),
+                product(id = 2, targetBps = 5_000, priceCents = 7_700, accountType = AccountType.CTO),
+            ),
+            validatedPurchases = emptyList(),
+            monthlyDcaCents = 10_000,
+            amountOverridesCents = mapOf(2L to 1_234L),
+        )
+
+        val success = result as AllocationCalculationResult.Success
+        assertEquals(1_234L, success.lines.first { it.productId == 2L }.proposedAmountCents)
+        assertEquals(10_000L, success.totalInvestedCents + success.cashRemainingCents)
+        assertTrue(success.lines.first { it.productId == 1L }.proposedQuantity > BigDecimal.ZERO)
     }
 
     @Test
@@ -451,7 +511,7 @@ class AllocationCalculatorTest {
         targetBps: Int,
         currentQuantity: Long = 0,
         priceCents: Long,
-        accountType: AccountType = AccountType.CTO,
+        accountType: AccountType = AccountType.PEA,
     ): AllocationProduct {
         return AllocationProduct(
             id = id,

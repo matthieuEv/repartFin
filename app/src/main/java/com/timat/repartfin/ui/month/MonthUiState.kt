@@ -66,6 +66,8 @@ data class MonthRow(
     val targetAllocationBps: Int,
     val priceFetchedAtMillis: Long?,
     val isPriceStale: Boolean,
+    /** CTO: order placed as an amount in EUR, [quantity] is a fractional estimate. */
+    val isAmountOrder: Boolean = false,
 ) {
     val hasPurchase: Boolean get() = quantity > BigDecimal.ZERO
 }
@@ -103,6 +105,7 @@ data class ValidationLine(
     val productId: Long,
     val name: String,
     val limitPriceCents: Long?,
+    val isAmountOrder: Boolean = false,
     val quantityText: String,
     val amountText: String,
 ) {

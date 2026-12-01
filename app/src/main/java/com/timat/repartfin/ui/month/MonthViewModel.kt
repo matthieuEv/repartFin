@@ -43,6 +43,7 @@ class MonthViewModel(
 
     private var activeProducts: List<FinancialProductEntity> = emptyList()
     private var quantityOverrides: Map<Long, BigDecimal> = emptyMap()
+    private var amountOverrides: Map<Long, Long> = emptyMap()
     private var recalcJob: Job? = null
     private var draftSaveJob: Job? = null
     private var didRefreshOnLaunch = false
@@ -56,6 +57,7 @@ class MonthViewModel(
             repository.observeActiveProducts().collect { products ->
                 activeProducts = products
                 quantityOverrides = quantityOverrides.filterKeys { id -> products.any { it.id == id } }
+                amountOverrides = amountOverrides.filterKeys { id -> products.any { it.id == id } }
                 reloadMonth(_uiState.value.month, keepDcaText = true)
             }
         }
@@ -98,6 +100,16 @@ class MonthViewModel(
         recalculate()
     }
 
+    /** CTO lines are amount orders: the override is the amount to invest, in cents. */
+    fun setAmountOverride(productId: Long, amountCents: Long?) {
+        amountOverrides = if (amountCents == null) {
+            amountOverrides - productId
+        } else {
+            amountOverrides + (productId to amountCents.coerceAtLeast(0L))
+        }
+        recalculate()
+    }
+
     fun refreshPrices() {
         viewModelScope.launch { refreshProducts(activeProducts, showMessage = true) }
     }
@@ -121,6 +133,7 @@ class MonthViewModel(
                             productId = row.productId,
                             name = row.name,
                             limitPriceCents = row.limitPriceCents,
+                            isAmountOrder = row.isAmountOrder,
                             quantityText = MoneyFormatter.formatQuantity(row.quantity),
                             amountText = MoneyFormatter.formatForBroker(row.estimatedCostCents),
                         )
@@ -144,6 +157,7 @@ class MonthViewModel(
                             productId = line.productId,
                             name = line.name,
                             limitPriceCents = line.limitPriceCents,
+                            isAmountOrder = line.accountType == "CTO",
                             quantityText = MoneyFormatter.formatQuantity(line.quantity),
                             amountText = MoneyFormatter.formatForBroker(line.amountCents),
                         )
@@ -205,6 +219,7 @@ class MonthViewModel(
                     purchases = purchases,
                 )
                 quantityOverrides = emptyMap()
+                amountOverrides = emptyMap()
                 "Mois validé · ${MoneyFormatter.formatCents(draft.cashRemainingCents)} reportés."
             } catch (error: MonthOrderException) {
                 error.message
@@ -232,6 +247,7 @@ class MonthViewModel(
 
     private fun setMonth(month: YearMonth) {
         quantityOverrides = emptyMap()
+        amountOverrides = emptyMap()
         viewModelScope.launch { reloadMonth(month, keepDcaText = false) }
     }
 
@@ -301,8 +317,9 @@ class MonthViewModel(
         val state = _uiState.value
         val products = activeProducts
         val overrides = quantityOverrides
+        val amounts = amountOverrides
         recalcJob = viewModelScope.launch {
-            val computed = withContext(computeDispatcher) { compute(state, products, overrides) }
+            val computed = withContext(computeDispatcher) { compute(state, products, overrides, amounts) }
             _uiState.update { current ->
                 if (current.month != state.month || current.dcaText != state.dcaText) {
                     current
@@ -318,6 +335,7 @@ class MonthViewModel(
         state: MonthUiState,
         products: List<FinancialProductEntity>,
         overrides: Map<Long, BigDecimal>,
+        amounts: Map<Long, Long>,
     ): (MonthUiState) -> MonthUiState {
         val dcaCents = MoneyFormatter.parseEuroToCents(state.dcaText)
         val hasDca = dcaCents != null && dcaCents > 0L
@@ -361,6 +379,7 @@ class MonthViewModel(
             validatedPurchases = emptyList(),
             monthlyDcaCents = budgetCents,
             quantityOverrides = overrides,
+            amountOverridesCents = amounts,
             safetyMarginBps = state.safetyMarginBps,
         )
         return when (result) {
@@ -382,9 +401,10 @@ class MonthViewModel(
                             accountType = product.accountType,
                             isin = product.isin,
                             quantity = line.proposedQuantity,
-                            isOverridden = product.id in overrides,
+                            isOverridden = product.id in overrides || product.id in amounts,
+                            isAmountOrder = line.isAmountOrder,
                             marketPriceCents = line.marketPriceCents,
-                            limitPriceCents = line.priceCents,
+                            limitPriceCents = line.priceCents.takeUnless { line.isAmountOrder },
                             estimatedCostCents = line.estimatedCostCents,
                             reservedCents = line.proposedAmountCents,
                             currentAllocationBps = line.currentAllocationBps,

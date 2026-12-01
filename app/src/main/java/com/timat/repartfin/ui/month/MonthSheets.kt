@@ -46,6 +46,7 @@ internal fun ProductDetailSheet(
     row: MonthRow,
     onDismiss: () -> Unit,
     onOverride: (BigDecimal?) -> Unit,
+    onAmountOverride: (Long?) -> Unit = {},
 ) {
     val context = LocalContext.current
     fun copy(label: String, value: String) {
@@ -73,7 +74,9 @@ internal fun ProductDetailSheet(
             // Order to place
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Ordre à passer", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (row.isAmountOrder) {
+                    AmountOrderEditor(row = row, onAmountOverride = onAmountOverride)
+                } else Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     FilledTonalIconButton(
                         onClick = { onOverride((row.quantity - BigDecimal.ONE).coerceAtLeast(BigDecimal.ZERO)) },
                         enabled = row.quantity > BigDecimal.ZERO,
@@ -87,21 +90,28 @@ internal fun ProductDetailSheet(
                         Icon(Icons.Outlined.Add, contentDescription = "Une part de plus")
                     }
                 }
-                Text(
+                if (!row.isAmountOrder) Text(
                     "Limite ${row.limitPriceCents?.let(MoneyFormatter::formatCents) ?: "—"} · coût estimé ${MoneyFormatter.formatCents(row.estimatedCostCents)}" +
                         " · réservé ${MoneyFormatter.formatCents(row.reservedCents)}",
                     style = MaterialTheme.typography.bodyMedium.tabular(),
                 )
                 if (row.isOverridden) {
-                    TextButton(onClick = { onOverride(null) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-                        Text("Revenir à la quantité calculée")
+                    TextButton(
+                        onClick = { if (row.isAmountOrder) onAmountOverride(null) else onOverride(null) },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                    ) {
+                        Text(if (row.isAmountOrder) "Revenir au montant calculé" else "Revenir à la quantité calculée")
                     }
                 }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 CopyChip("ISIN") { copy("ISIN", row.isin) }
-                CopyChip("Quantité") { copy("Quantité", MoneyFormatter.formatQuantity(row.quantity)) }
+                if (row.isAmountOrder) {
+                    CopyChip("Montant") { copy("Montant", MoneyFormatter.formatForBroker(row.reservedCents)) }
+                } else {
+                    CopyChip("Quantité") { copy("Quantité", MoneyFormatter.formatQuantity(row.quantity)) }
+                }
                 row.limitPriceCents?.let { limit ->
                     CopyChip("Prix limite") { copy("Prix limite", MoneyFormatter.formatForBroker(limit)) }
                 }
@@ -126,6 +136,32 @@ internal fun ProductDetailSheet(
         }
     }
 }
+
+/** CTO order: an amount in EUR, adjusted by 10 EUR steps; the share count is only an estimate. */
+@Composable
+private fun AmountOrderEditor(row: MonthRow, onAmountOverride: (Long?) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        FilledTonalIconButton(
+            onClick = { onAmountOverride((row.reservedCents - AMOUNT_STEP_CENTS).coerceAtLeast(0L)) },
+            enabled = row.reservedCents > 0L,
+        ) { Icon(Icons.Outlined.Remove, contentDescription = "10 € de moins") }
+        Text(
+            MoneyFormatter.formatCents(row.reservedCents),
+            style = MaterialTheme.typography.headlineSmall.tabular(),
+            fontWeight = FontWeight.SemiBold,
+        )
+        FilledTonalIconButton(onClick = { onAmountOverride(row.reservedCents + AMOUNT_STEP_CENTS) }) {
+            Icon(Icons.Outlined.Add, contentDescription = "10 € de plus")
+        }
+    }
+    Text(
+        "Ordre en montant, parts fractionnées : ≈ ${MoneyFormatter.formatQuantity(row.quantity.setScale(4, java.math.RoundingMode.DOWN))} part(s) au cours actuel. " +
+            "Pas de marge de sécurité : l'ordre passe même si le cours bouge.",
+        style = MaterialTheme.typography.bodyMedium,
+    )
+}
+
+private const val AMOUNT_STEP_CENTS = 1_000L
 
 @Composable
 private fun CopyChip(label: String, onClick: () -> Unit) {
@@ -180,7 +216,7 @@ internal fun ValidationSheet(
                             OutlinedTextField(
                                 value = line.quantityText,
                                 onValueChange = { onLineChange(line.productId, it, null) },
-                                label = { Text("Parts") },
+                                label = { Text(if (line.isAmountOrder) "Parts reçues" else "Parts") },
                                 singleLine = true,
                                 isError = line.quantity == null,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
